@@ -4,6 +4,7 @@
 #+vet explicit-allocators
 package odin_installer
 
+import "core:os"
 import "base:intrinsics"
 import "base:runtime"
 import "core:compress/deflate"
@@ -157,6 +158,12 @@ main :: proc() {
 	manifest_path_w := win.utf8_to_wstring(manifest_path, context.temp_allocator)
 	manifest_attributes := win.GetFileAttributesW(manifest_path_w)
 	g_is_updater = manifest_attributes != win.INVALID_FILE_ATTRIBUTES
+	existing_dir := installer_dir
+
+	// Alternatively, run `odin root` to find an existing Odin installation in PATH
+	if !g_is_updater {
+		existing_dir, g_is_updater = detect_existing_odin_installation()
+	}
 
 	CLIENT_HEIGHT :: 358
 	UPDATER_CLIENT_HEIGHT :: 310
@@ -169,7 +176,7 @@ main :: proc() {
 		g_install_sdk = !g_msvc_found
 	}
 
-	g_install_dir = g_is_updater ? installer_dir : "C:\\odin"
+	g_install_dir = g_is_updater ? existing_dir : "C:\\odin"
 
 	if g_is_updater {
 		g_current_version = "unknown"
@@ -2170,7 +2177,11 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 		delete_tree(temp_dir)
 		staging_odin_w := win.utf8_to_wstring(staging_odin, context.temp_allocator)
 
-		if win.SHCreateDirectoryExW(nil, staging_odin_w, nil) != 0 {
+		temp_dir_err := win.SHCreateDirectoryExW(nil, staging_odin_w, nil)
+		if temp_dir_err == 3 {
+			set_error("Could not create temporary folder %s.\nTry running as administrator.", staging_odin)
+			break install
+		} else if temp_dir_err != 0 {
 			set_error("Could not create temporary folder %s.", staging_odin)
 			break install
 		}
@@ -3751,6 +3762,16 @@ delete_tree :: proc(path: string) {
 	}
 
 	win.SHFileOperationW(&op)
+}
+
+detect_existing_odin_installation :: proc() -> (odin_path: string, ok: bool) {
+	odin_root_command := []string { "odin", "root" }
+	state, stdout, _, err := os.process_exec({ command = odin_root_command }, context.temp_allocator)
+	if err != nil || state.exit_code != 0 { return }
+	
+	odin_path = string(stdout)
+	ok = true
+	return
 }
 
 Page :: enum {
