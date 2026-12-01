@@ -3768,9 +3768,14 @@ detect_existing_odin_installation :: proc() -> (odin_path: string, ok: bool) {
 	odin_root_command := []string { "odin", "root" }
 	state, stdout, _, err := os.process_exec({ command = odin_root_command }, context.temp_allocator)
 	if err != nil || state.exit_code != 0 { return }
-	
+
 	odin_path = string(stdout)
 	ok = true
+
+	// Strip trailing path seperator
+	if strings.has_suffix(odin_path, os.Path_Separator_String) {
+		odin_path = odin_path[:len(odin_path) - 1]
+	}
 	return
 }
 
