@@ -63,8 +63,7 @@ BODY_Y :: HEADER_HEIGHT + 2
 UPDATER_TEXT_HEIGHT :: 28
 INSTALLER_SPINNER_Y :: 36
 
-@(rodata)
-g_screen_class_names := [Screen]win.LPCWSTR {
+@rodata SCREEN_CLASS_NAMES := [Screen]win.LPCWSTR {
 	.Installer = "OdinInstallerScreen",
 	.Updater = "OdinUpdaterScreen",
 	.Installer_Progress = "OdinInstallerProgressScreen",
@@ -73,56 +72,60 @@ g_screen_class_names := [Screen]win.LPCWSTR {
 	.Updater_Finished = "OdinUpdaterFinishedScreen",
 }
 
-g_hwnd: win.HWND
-g_instance: win.HINSTANCE
-g_ctx: runtime.Context
-g_screen: win.HWND
-g_frame: Frame
-g_dpi: win.UINT
-g_system_dpi: win.UINT
-g_font: win.HFONT
-g_bold_font: win.HFONT
-g_marlett_font: win.HFONT
-g_italic_font: win.HFONT
-g_session: win.HINTERNET
-g_cancel_state: int
-g_child_process: uintptr
-g_error: string
-g_is_updater: bool
-g_installer_exe_path: string
-g_install_dir_buf: [win.MAX_PATH * 4]u8
-g_error_buf: [2048]u8
-g_screen_arena: runtime.Arena
-g_screen_allocator: runtime.Allocator
-g_native_arch: Arch
-g_install_dir: string
-g_nightly: bool
-g_release_index: int
-g_add_path: bool
-g_already_in_path: bool
-g_path_added: bool
-g_msvc_found: bool
-g_sdk_note_y: i32
-g_install_sdk: bool
-g_license_accepted: bool
-g_installed_name: string
-g_releases: []Release
-g_releases_fetched: bool
-g_latest_nightly: Nightly
-g_tooltip: win.HWND
-g_spinner_frame: int
-g_current_version: string
-g_client_height: i32
-g_current_step: Install_Step
-g_progress_status: string
-g_progress_pos: int
-g_progress_marquee: bool
-g_finished_ok: bool
-g_finished_cancelled: bool
+Global_State :: struct {
+	hwnd: win.HWND,
+	instance: win.HINSTANCE,
+	ctx: runtime.Context,
+	screen: win.HWND,
+	frame: Frame,
+	dpi: win.UINT,
+	system_dpi: win.UINT,
+	font: win.HFONT,
+	bold_font: win.HFONT,
+	marlett_font: win.HFONT,
+	italic_font: win.HFONT,
+	session: win.HINTERNET,
+	cancel_state: int,
+	child_process: uintptr,
+	error: string,
+	is_updater: bool,
+	installer_exe_path: string,
+	install_dir_buf: [win.MAX_PATH * 4]u8,
+	error_buf: [2048]u8,
+	screen_arena: runtime.Arena,
+	screen_allocator: runtime.Allocator,
+	native_arch: Arch,
+	install_dir: string,
+	nightly: bool,
+	release_index: int,
+	add_path: bool,
+	already_in_path: bool,
+	path_added: bool,
+	msvc_found: bool,
+	sdk_note_y: i32,
+	install_sdk: bool,
+	license_accepted: bool,
+	installed_name: string,
+	releases: []Release,
+	releases_fetched: bool,
+	latest_nightly: Nightly,
+	tooltip: win.HWND,
+	spinner_frame: int,
+	current_version: string,
+	client_height: i32,
+	current_step: Install_Step,
+	progress_status: string,
+	progress_pos: int,
+	progress_marquee: bool,
+	finished_ok: bool,
+	finished_cancelled: bool,
+}
+
+g: Global_State
 
 main :: proc() {
-	g_ctx = context
-	g_screen_allocator = runtime.arena_allocator(&g_screen_arena)
+	g.ctx = context
+	g.screen_allocator = runtime.arena_allocator(&g.screen_arena)
 	system_dir_buf: [win.MAX_PATH]u16
 	win.GetSystemDirectoryW(&system_dir_buf[0], win.MAX_PATH)
 	system_dir_w := cstring16(&system_dir_buf[0])
@@ -158,8 +161,8 @@ main :: proc() {
 	installer_exe_buf: [win.MAX_PATH]u16
 	installer_exe_len := win.GetModuleFileNameW(nil, &installer_exe_buf[0], win.MAX_PATH)
 	installer_exe_w := installer_exe_buf[:installer_exe_len]
-	g_installer_exe_path, _ = win.utf16_to_utf8(installer_exe_w, context.allocator)
-	installer_dir := g_installer_exe_path[:strings.last_index_byte(g_installer_exe_path, '\\')]
+	g.installer_exe_path, _ = win.utf16_to_utf8(installer_exe_w, context.allocator)
+	installer_dir := g.installer_exe_path[:strings.last_index_byte(g.installer_exe_path, '\\')]
 
 	// If we find the file with name MANIFEST_FILE next to the exe, then we assume that we are
 	// currently running odin-updater.exe, which is copied into the Odin install folder after the
@@ -167,23 +170,23 @@ main :: proc() {
 	manifest_path := fmt.tprintf("%s\\%s", installer_dir, MANIFEST_FILE)
 	manifest_path_w := win.utf8_to_wstring(manifest_path, context.temp_allocator)
 	manifest_attributes := win.GetFileAttributesW(manifest_path_w)
-	g_is_updater = manifest_attributes != win.INVALID_FILE_ATTRIBUTES
+	g.is_updater = manifest_attributes != win.INVALID_FILE_ATTRIBUTES
 
 	CLIENT_HEIGHT :: 358
 	UPDATER_CLIENT_HEIGHT :: 310
-	g_client_height = g_is_updater ? UPDATER_CLIENT_HEIGHT : CLIENT_HEIGHT
-	g_add_path = !g_is_updater
-	g_install_sdk = false
+	g.client_height = g.is_updater ? UPDATER_CLIENT_HEIGHT : CLIENT_HEIGHT
+	g.add_path = !g.is_updater
+	g.install_sdk = false
 
-	if !g_is_updater {
-		g_msvc_found = system_has_visual_studio_and_windows_sdk()
-		g_install_sdk = !g_msvc_found
+	if !g.is_updater {
+		g.msvc_found = system_has_visual_studio_and_windows_sdk()
+		g.install_sdk = !g.msvc_found
 	}
 
-	g_install_dir = g_is_updater ? installer_dir : "C:\\odin"
+	g.install_dir = g.is_updater ? installer_dir : "C:\\odin"
 
-	if g_is_updater {
-		g_current_version = "unknown"
+	if g.is_updater {
+		g.current_version = "unknown"
 
 		manifest_handle := win.CreateFileW(
 			manifest_path_w,
@@ -206,12 +209,12 @@ main :: proc() {
 			first_line := head_lines[0]
 
 			if strings.has_prefix(first_line, "version\t") {
-				g_current_version = strings.clone(first_line[len("version\t"):], context.allocator)
+				g.current_version = strings.clone(first_line[len("version\t"):], context.allocator)
 			}
 		}
 	}
 
-	g_session = win.WinHttpOpen(
+	g.session = win.WinHttpOpen(
 		"odin_installer/1.0",
 		win.WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
 		nil,
@@ -220,15 +223,15 @@ main :: proc() {
 	)
 
 	screen_dc := win.GetDC(nil)
-	g_system_dpi = win.UINT(win.GetDeviceCaps(screen_dc, win.LOGPIXELSY))
+	g.system_dpi = win.UINT(win.GetDeviceCaps(screen_dc, win.LOGPIXELSY))
 	win.ReleaseDC(nil, screen_dc)
-	g_instance = win.HINSTANCE(win.GetModuleHandleW(nil))
+	g.instance = win.HINSTANCE(win.GetModuleHandleW(nil))
 	icon_name := cstring16(win.MAKEINTRESOURCEW(1))
 	small_icon_width := win.GetSystemMetrics(win.SM_CXSMICON)
 	small_icon_height := win.GetSystemMetrics(win.SM_CYSMICON)
 
 	small_icon := win.LoadImageW(
-		g_instance,
+		g.instance,
 		icon_name,
 		win.IMAGE_ICON,
 		small_icon_width,
@@ -239,9 +242,9 @@ main :: proc() {
 	wc := win.WNDCLASSEXW {
 		cbSize = size_of(win.WNDCLASSEXW),
 		lpfnWndProc = wnd_proc,
-		hInstance = g_instance,
+		hInstance = g.instance,
 		hCursor = win.LoadCursorA(nil, win.IDC_ARROW),
-		hIcon = win.LoadIconW(g_instance, icon_name),
+		hIcon = win.LoadIconW(g.instance, icon_name),
 		hIconSm = win.HICON(small_icon),
 		hbrBackground = win.HBRUSH(uintptr(win.COLOR_BTNFACE + 1)),
 		lpszClassName = "OdinInstallerWindow",
@@ -262,10 +265,10 @@ main :: proc() {
 		screen_wc := win.WNDCLASSEXW {
 			cbSize = size_of(win.WNDCLASSEXW),
 			lpfnWndProc = screen_proc,
-			hInstance = g_instance,
+			hInstance = g.instance,
 			hCursor = win.LoadCursorA(nil, win.IDC_ARROW),
 			hbrBackground = win.HBRUSH(uintptr(win.COLOR_BTNFACE + 1)),
-			lpszClassName = g_screen_class_names[screen],
+			lpszClassName = SCREEN_CLASS_NAMES[screen],
 		}
 
 		win.RegisterClassExW(&screen_wc)
@@ -273,10 +276,10 @@ main :: proc() {
 
 	style := win.WS_CAPTION | win.WS_SYSMENU | win.WS_MINIMIZEBOX | win.WS_CLIPCHILDREN
 
-	g_hwnd = win.CreateWindowExW(
+	g.hwnd = win.CreateWindowExW(
 		win.WS_EX_CONTROLPARENT,
 		wc.lpszClassName,
-		g_is_updater ? "Odin Updater" : "Odin Installer",
+		g.is_updater ? "Odin Updater" : "Odin Installer",
 		style,
 		win.CW_USEDEFAULT,
 		win.CW_USEDEFAULT,
@@ -284,7 +287,7 @@ main :: proc() {
 		CLIENT_HEIGHT,
 		nil,
 		nil,
-		g_instance,
+		g.instance,
 		nil,
 	)
 
@@ -293,35 +296,35 @@ main :: proc() {
 	get_dpi_for_window := cast(proc "system" (win.HWND) -> win.UINT)get_dpi_for_window_address
 
 	if get_dpi_for_window != nil {
-		g_dpi = get_dpi_for_window(g_hwnd)
+		g.dpi = get_dpi_for_window(g.hwnd)
 	} else {
-		g_dpi = g_system_dpi
+		g.dpi = g.system_dpi
 	}
 
 	rebuild_frame_and_fonts()
-	dpi := i32(g_dpi)
-	rect := win.RECT{0, 0, CLIENT_WIDTH * dpi / 96, g_client_height * dpi / 96}
+	dpi := i32(g.dpi)
+	rect := win.RECT{0, 0, CLIENT_WIDTH * dpi / 96, g.client_height * dpi / 96}
 	win.AdjustWindowRectEx(&rect, style, false, win.WS_EX_CONTROLPARENT)
 
 	monitor_info := win.MONITORINFO {
 		cbSize = size_of(win.MONITORINFO),
 	}
 
-	win.GetMonitorInfoW(win.MonitorFromWindow(g_hwnd, .MONITOR_DEFAULTTONEAREST), &monitor_info)
+	win.GetMonitorInfoW(win.MonitorFromWindow(g.hwnd, .MONITOR_DEFAULTTONEAREST), &monitor_info)
 	work_area := monitor_info.rcWork
 	width := rect.right - rect.left
 	height := rect.bottom - rect.top
 	left := work_area.left + (work_area.right - work_area.left - width) / 2
 	top := work_area.top + (work_area.bottom - work_area.top - height) / 2
-	win.SetWindowPos(g_hwnd, nil, left, top, width, height, win.SWP_NOZORDER)
+	win.SetWindowPos(g.hwnd, nil, left, top, width, height, win.SWP_NOZORDER)
 
-	if g_is_updater {
+	if g.is_updater {
 		show_updater_screen()
 	} else {
 		show_installer_screen()
 	}
 
-	win.ShowWindow(g_hwnd, win.SW_SHOW)
+	win.ShowWindow(g.hwnd, win.SW_SHOW)
 	kernel32 := win.GetModuleHandleW("kernel32.dll")
 	is_wow64_process2_address := win.GetProcAddress(kernel32, "IsWow64Process2")
 	is_wow64_process2 := cast(type_of(win.IsWow64Process2))is_wow64_process2_address
@@ -333,12 +336,12 @@ main :: proc() {
 	}
 
 	IMAGE_FILE_MACHINE_ARM64 :: 0xAA64
-	g_native_arch = native_machine == IMAGE_FILE_MACHINE_ARM64 ? .ARM64 : .AMD64
+	g.native_arch = native_machine == IMAGE_FILE_MACHINE_ARM64 ? .ARM64 : .AMD64
 	win.CreateThread(nil, 0, releases_worker, nil, 0, nil)
 	msg: win.MSG
 
 	for win.GetMessageW(&msg, nil, 0, 0) > 0 {
-		if win.IsDialogMessageW(g_hwnd, &msg) {
+		if win.IsDialogMessageW(g.hwnd, &msg) {
 			continue
 		}
 
@@ -356,13 +359,13 @@ wnd_proc :: proc "system" (
 	wparam: win.WPARAM,
 	lparam: win.LPARAM,
 ) -> win.LRESULT {
-	context = g_ctx
+	context = g.ctx
 
 	switch msg {
 	case win.WM_DPICHANGED:
-		g_dpi = win.UINT(win.LOWORD(u32(wparam)))
+		g.dpi = win.UINT(win.LOWORD(u32(wparam)))
 		rebuild_frame_and_fonts()
-		win.SendMessageW(g_screen, WM_APP_REBUILD, 0, 0)
+		win.SendMessageW(g.screen, WM_APP_REBUILD, 0, 0)
 		r := cast(^win.RECT)uintptr(lparam)
 
 		win.SetWindowPos(
@@ -382,13 +385,13 @@ wnd_proc :: proc "system" (
 		hdc := win.BeginPaint(hwnd, &ps)
 		client: win.RECT
 		win.GetClientRect(hwnd, &client)
-		header := win.RECT{0, 0, client.right, HEADER_HEIGHT * i32(g_dpi) / 96}
+		header := win.RECT{0, 0, client.right, HEADER_HEIGHT * i32(g.dpi) / 96}
 		win.FillRect(hdc, &header, win.HBRUSH(win.GetStockObject(win.WHITE_BRUSH)))
 		win.EndPaint(hwnd, &ps)
 		return 0
 
 	case win.WM_CTLCOLORSTATIC:
-		if win.HWND(uintptr(lparam)) == g_frame.title {
+		if win.HWND(uintptr(lparam)) == g.frame.title {
 			win.SetBkColor(win.HDC(uintptr(wparam)), win.RGB(255, 255, 255))
 			return win.LRESULT(uintptr(win.GetStockObject(win.WHITE_BRUSH)))
 		}
@@ -400,55 +403,55 @@ wnd_proc :: proc "system" (
 
 		#partial switch Frame_Control(win.LOWORD(u32(wparam))) {
 		case .Next:
-			if win.IsWindowEnabled(g_frame.next) {
-				win.SendMessageW(g_screen, WM_APP_NEXT, 0, 0)
+			if win.IsWindowEnabled(g.frame.next) {
+				win.SendMessageW(g.screen, WM_APP_NEXT, 0, 0)
 			}
 		case .Cancel:
-			win.SendMessageW(g_screen, WM_APP_CANCEL, 0, 0)
+			win.SendMessageW(g.screen, WM_APP_CANCEL, 0, 0)
 		}
 
 		return 0
 
 	case win.WM_CLOSE:
-		win.SendMessageW(g_screen, WM_APP_CANCEL, 0, 0)
+		win.SendMessageW(g.screen, WM_APP_CANCEL, 0, 0)
 		return 0
 
 	case WM_APP_INSTALL_FINISHED:
-		win.SendMessageW(g_screen, WM_APP_INSTALL_FINISHED, wparam, 0)
+		win.SendMessageW(g.screen, WM_APP_INSTALL_FINISHED, wparam, 0)
 		return 0
 
 	case WM_APP_SET_PROGRESS_STATUS:
-		delete(g_progress_status, context.allocator)
-		g_progress_status = strings.clone((cast(^string)uintptr(lparam))^, context.allocator)
-		win.SendMessageW(g_screen, WM_APP_SET_PROGRESS_STATUS, 0, 0)
+		delete(g.progress_status, context.allocator)
+		g.progress_status = strings.clone((cast(^string)uintptr(lparam))^, context.allocator)
+		win.SendMessageW(g.screen, WM_APP_SET_PROGRESS_STATUS, 0, 0)
 		return 0
 
 	case WM_APP_SET_STEP:
-		g_current_step = Install_Step(wparam)
-		win.SendMessageW(g_screen, WM_APP_SET_STEP, 0, 0)
+		g.current_step = Install_Step(wparam)
+		win.SendMessageW(g.screen, WM_APP_SET_STEP, 0, 0)
 		return 0
 
 	case WM_APP_SET_PROGRESS:
-		g_progress_pos = int(wparam)
+		g.progress_pos = int(wparam)
 
-		win.SendMessageW(g_screen, WM_APP_SET_PROGRESS, 0, 0)
+		win.SendMessageW(g.screen, WM_APP_SET_PROGRESS, 0, 0)
 		return 0
 
 	case WM_APP_SET_PROGRESS_MARQUEE:
-		g_progress_marquee = wparam == 1
-		g_progress_pos = 0
-		win.SendMessageW(g_screen, WM_APP_SET_PROGRESS_MARQUEE, 0, 0)
+		g.progress_marquee = wparam == 1
+		g.progress_pos = 0
+		win.SendMessageW(g.screen, WM_APP_SET_PROGRESS_MARQUEE, 0, 0)
 		return 0
 
 	case WM_APP_DISABLE_CANCEL:
-		win.EnableWindow(g_frame.cancel, false)
+		win.EnableWindow(g.frame.cancel, false)
 		return 0
 
 	case WM_APP_RELEASE_LIST_FAILED:
 		win.MessageBoxW(
 			hwnd,
 			"The release information for Odin could not be downloaded from GitHub.\n\nCheck your internet connection and run the installer again.",
-			g_is_updater ? "Odin Updater" : "Odin Installer",
+			g.is_updater ? "Odin Updater" : "Odin Installer",
 			win.MB_OK | win.MB_ICONERROR,
 		)
 
@@ -456,14 +459,14 @@ wnd_proc :: proc "system" (
 		return 0
 
 	case WM_APP_RELEASE_LIST_FETCHED:
-		g_releases = (cast([^]Release)uintptr(lparam))[:wparam]
-		g_releases_fetched = true
+		g.releases = (cast([^]Release)uintptr(lparam))[:wparam]
+		g.releases_fetched = true
 
-		if len(g_releases) == 0 {
-			g_nightly = true
+		if len(g.releases) == 0 {
+			g.nightly = true
 		}
 
-		win.SendMessageW(g_screen, WM_APP_RELEASE_LIST_FETCHED, 0, 0)
+		win.SendMessageW(g.screen, WM_APP_RELEASE_LIST_FETCHED, 0, 0)
 		return 0
 
 	case win.WM_DESTROY:
@@ -475,16 +478,16 @@ wnd_proc :: proc "system" (
 }
 
 rebuild_frame_and_fonts :: proc() {
-	win.DeleteObject(win.HGDIOBJ(g_font))
-	win.DeleteObject(win.HGDIOBJ(g_bold_font))
-	win.DeleteObject(win.HGDIOBJ(g_marlett_font))
-	win.DeleteObject(win.HGDIOBJ(g_italic_font))
-	win.DestroyWindow(g_frame.title)
-	win.DestroyWindow(g_frame.top_line)
-	win.DestroyWindow(g_frame.bottom_line)
-	win.DestroyWindow(g_frame.back)
-	win.DestroyWindow(g_frame.next)
-	win.DestroyWindow(g_frame.cancel)
+	win.DeleteObject(win.HGDIOBJ(g.font))
+	win.DeleteObject(win.HGDIOBJ(g.bold_font))
+	win.DeleteObject(win.HGDIOBJ(g.marlett_font))
+	win.DeleteObject(win.HGDIOBJ(g.italic_font))
+	win.DestroyWindow(g.frame.title)
+	win.DestroyWindow(g.frame.top_line)
+	win.DestroyWindow(g.frame.bottom_line)
+	win.DestroyWindow(g.frame.back)
+	win.DestroyWindow(g.frame.next)
+	win.DestroyWindow(g.frame.cancel)
 
 	ncm := win.NONCLIENTMETRICSW {
 		cbSize = size_of(win.NONCLIENTMETRICSW),
@@ -498,24 +501,24 @@ rebuild_frame_and_fonts :: proc() {
 	)
 
 	font_height := ncm.lfMessageFont.lfHeight
-	ncm.lfMessageFont.lfHeight = font_height * i32(g_dpi) / i32(g_system_dpi)
-	g_font = win.CreateFontIndirectW(&ncm.lfMessageFont)
+	ncm.lfMessageFont.lfHeight = font_height * i32(g.dpi) / i32(g.system_dpi)
+	g.font = win.CreateFontIndirectW(&ncm.lfMessageFont)
 	italic := ncm.lfMessageFont
 	italic.lfItalic = 1
-	g_italic_font = win.CreateFontIndirectW(&italic)
+	g.italic_font = win.CreateFontIndirectW(&italic)
 	marlett := ncm.lfMessageFont
 	marlett.lfCharSet = 2
 	marlett.lfFaceName = {}
 	_ = win.utf8_to_utf16(marlett.lfFaceName[:], "Marlett")
 
-	g_marlett_font = win.CreateFontIndirectW(&marlett)
+	g.marlett_font = win.CreateFontIndirectW(&marlett)
 	ncm.lfMessageFont.lfWeight = win.FW_BOLD
-	g_bold_font = win.CreateFontIndirectW(&ncm.lfMessageFont)
-	title_font := g_bold_font
-	g_frame.title = create_control(g_hwnd, 0, "STATIC", "", 0, 20, 12, 480, 20, title_font)
+	g.bold_font = win.CreateFontIndirectW(&ncm.lfMessageFont)
+	title_font := g.bold_font
+	g.frame.title = create_control(g.hwnd, 0, "STATIC", "", 0, 20, 12, 480, 20, title_font)
 
-	g_frame.top_line = create_control(
-		g_hwnd,
+	g.frame.top_line = create_control(
+		g.hwnd,
 		0,
 		"STATIC",
 		"",
@@ -526,22 +529,22 @@ rebuild_frame_and_fonts :: proc() {
 		2,
 	)
 
-	g_frame.bottom_line = create_control(
-		g_hwnd,
+	g.frame.bottom_line = create_control(
+		g.hwnd,
 		0,
 		"STATIC",
 		"",
 		win.SS_ETCHEDHORZ,
 		0,
-		g_client_height - 50,
+		g.client_height - 50,
 		CLIENT_WIDTH,
 		2,
 	)
 
-	button_y := g_client_height - 36
+	button_y := g.client_height - 36
 
-	g_frame.back = create_control(
-		g_hwnd,
+	g.frame.back = create_control(
+		g.hwnd,
 		i32(Frame_Control.Back),
 		"BUTTON",
 		"< &Back",
@@ -552,8 +555,8 @@ rebuild_frame_and_fonts :: proc() {
 		23,
 	)
 
-	g_frame.next = create_control(
-		g_hwnd,
+	g.frame.next = create_control(
+		g.hwnd,
 		i32(Frame_Control.Next),
 		"BUTTON",
 		"",
@@ -564,8 +567,8 @@ rebuild_frame_and_fonts :: proc() {
 		23,
 	)
 
-	g_frame.cancel = create_control(
-		g_hwnd,
+	g.frame.cancel = create_control(
+		g.hwnd,
 		i32(Frame_Control.Cancel),
 		"BUTTON",
 		"Cancel",
@@ -584,7 +587,7 @@ releases_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	index, index_result := download(ODIN_RELEASES_URL, "release list")
 
 	if index_result != .Ok {
-		win.PostMessageW(g_hwnd, WM_APP_RELEASE_LIST_FAILED, 0, 0)
+		win.PostMessageW(g.hwnd, WM_APP_RELEASE_LIST_FAILED, 0, 0)
 		free_all(context.temp_allocator)
 		return 0
 	}
@@ -665,7 +668,7 @@ releases_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	nightly_index, nightly_result := download(ODIN_NIGHTLY_URL, "nightly build list")
 
 	if nightly_result != .Ok {
-		win.PostMessageW(g_hwnd, WM_APP_RELEASE_LIST_FAILED, 0, 0)
+		win.PostMessageW(g.hwnd, WM_APP_RELEASE_LIST_FAILED, 0, 0)
 		free_all(context.temp_allocator)
 		return 0
 	}
@@ -697,28 +700,28 @@ releases_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				latest_nightly_date = date
 				latest_nightly_rank = rank
 				version := fmt.aprintf("nightly %s", date, allocator = context.allocator)
-				g_latest_nightly.version = version
-				g_latest_nightly.name = name
-				g_latest_nightly.url = url
-				g_latest_nightly.sha1 = sha1
-				g_latest_nightly.sha1_header = ""
+				g.latest_nightly.version = version
+				g.latest_nightly.name = name
+				g.latest_nightly.url = url
+				g.latest_nightly.sha1 = sha1
+				g.latest_nightly.sha1_header = ""
 
 				if sha1 == "none" {
-					g_latest_nightly.sha1 = ""
-					g_latest_nightly.sha1_header = "x-bz-info-large_file_sha1"
+					g.latest_nightly.sha1 = ""
+					g.latest_nightly.sha1_header = "x-bz-info-large_file_sha1"
 				}
 			}
 		}
 	}
 
 	releases_ptr := win.LPARAM(uintptr(raw_data(releases)))
-	win.PostMessageW(g_hwnd, WM_APP_RELEASE_LIST_FETCHED, uintptr(len(releases)), releases_ptr)
+	win.PostMessageW(g.hwnd, WM_APP_RELEASE_LIST_FETCHED, uintptr(len(releases)), releases_ptr)
 	free_all(context.temp_allocator)
 	return 0
 }
 
 arch_rank :: proc(name: string) -> int {
-	switch g_native_arch {
+	switch g.native_arch {
 	case .AMD64:
 		if strings.contains(name, "amd64") {
 			return 2
@@ -754,7 +757,7 @@ create_control :: proc(
 	x, y, w, h: i32,
 	font: win.HFONT = nil,
 ) -> win.HWND {
-	dpi := i32(g_dpi)
+	dpi := i32(g.dpi)
 
 	hwnd := win.CreateWindowExW(
 		0,
@@ -767,17 +770,17 @@ create_control :: proc(
 		h * dpi / 96,
 		parent,
 		win.HMENU(uintptr(id)),
-		g_instance,
+		g.instance,
 		nil,
 	)
 
-	win.SendMessageW(hwnd, win.WM_SETFONT, uintptr(font != nil ? font : g_font), 0)
+	win.SendMessageW(hwnd, win.WM_SETFONT, uintptr(font != nil ? font : g.font), 0)
 	return hwnd
 }
 
 add_disabled_tooltip :: proc(screen: win.HWND, control: win.HWND, text: string) {
-	if g_tooltip == nil {
-		g_tooltip = win.CreateWindowExW(
+	if g.tooltip == nil {
+		g.tooltip = win.CreateWindowExW(
 			win.WS_EX_TOPMOST,
 			win.TOOLTIPS_CLASS,
 			nil,
@@ -788,12 +791,12 @@ add_disabled_tooltip :: proc(screen: win.HWND, control: win.HWND, text: string) 
 			win.CW_USEDEFAULT,
 			screen,
 			nil,
-			g_instance,
+			g.instance,
 			nil,
 		)
 
-		max_width := 400 * i32(g_dpi) / 96
-		win.SendMessageW(g_tooltip, win.TTM_SETMAXTIPWIDTH, 0, win.LPARAM(max_width))
+		max_width := 400 * i32(g.dpi) / 96
+		win.SendMessageW(g.tooltip, win.TTM_SETMAXTIPWIDTH, 0, win.LPARAM(max_width))
 	}
 
 	rect: win.RECT
@@ -812,7 +815,7 @@ add_disabled_tooltip :: proc(screen: win.HWND, control: win.HWND, text: string) 
 		lpszText = win.LPWSTR(rawptr(screen_temp_wstring(text))),
 	}
 
-	win.SendMessageW(g_tooltip, win.TTM_ADDTOOLW, 0, transmute(win.LPARAM)&info)
+	win.SendMessageW(g.tooltip, win.TTM_ADDTOOLW, 0, transmute(win.LPARAM)&info)
 }
 
 is_checked :: proc(screen: win.HWND, id: i32) -> bool {
@@ -820,44 +823,44 @@ is_checked :: proc(screen: win.HWND, id: i32) -> bool {
 }
 
 screen_tprintf :: proc(format: string, args: ..any) -> string {
-	return fmt.aprintf(format, ..args, allocator = g_screen_allocator)
+	return fmt.aprintf(format, ..args, allocator = g.screen_allocator)
 }
 
 screen_temp_wstring :: proc(s: string) -> win.wstring {
-	return win.utf8_to_wstring(s, g_screen_allocator)
+	return win.utf8_to_wstring(s, g.screen_allocator)
 }
 
 create_new_screen :: proc(new_screen: Screen) {
-	free_all(g_screen_allocator)
-	win.DestroyWindow(g_tooltip)
-	g_tooltip = nil
-	win.DestroyWindow(g_screen)
-	dpi := i32(g_dpi)
+	free_all(g.screen_allocator)
+	win.DestroyWindow(g.tooltip)
+	g.tooltip = nil
+	win.DestroyWindow(g.screen)
+	dpi := i32(g.dpi)
 
-	g_screen = win.CreateWindowExW(
+	g.screen = win.CreateWindowExW(
 		win.WS_EX_CONTROLPARENT,
-		g_screen_class_names[new_screen],
+		SCREEN_CLASS_NAMES[new_screen],
 		nil,
 		win.WS_CHILD | win.WS_VISIBLE | win.WS_CLIPCHILDREN,
 		0,
 		BODY_Y * dpi / 96,
 		CLIENT_WIDTH * dpi / 96,
-		(g_client_height - 50 - BODY_Y) * dpi / 96,
-		g_hwnd,
+		(g.client_height - 50 - BODY_Y) * dpi / 96,
+		g.hwnd,
 		nil,
-		g_instance,
+		g.instance,
 		nil,
 	)
 }
 
 text_height :: proc(text: string, font: win.HFONT, width: i32) -> i32 {
-	dpi := i32(g_dpi)
-	hdc := win.GetDC(g_screen)
+	dpi := i32(g.dpi)
+	hdc := win.GetDC(g.screen)
 	win.SelectObject(hdc, win.HGDIOBJ(font))
 	rect := win.RECT{0, 0, width * dpi / 96, 0}
 	format := win.DrawTextFormat(0x00000400 | 0x00000010 | 0x00002000 | 0x00000800)
 	win.DrawTextW(hdc, screen_temp_wstring(text), -1, &rect, format)
-	win.ReleaseDC(g_screen, hdc)
+	win.ReleaseDC(g.screen, hdc)
 	return (rect.bottom * 96 + dpi - 1) / dpi
 }
 
@@ -868,15 +871,15 @@ set_frame_state :: proc(
 	cancel_enabled := false,
 	cancel_visible := false,
 ) {
-	win.SetWindowTextW(g_frame.title, screen_temp_wstring(title))
-	win.SetWindowTextW(g_frame.next, screen_temp_wstring(next_text))
-	win.EnableWindow(g_frame.next, win.BOOL(next_enabled))
-	win.EnableWindow(g_frame.cancel, win.BOOL(cancel_enabled))
-	win.ShowWindow(g_frame.cancel, cancel_visible ? win.SW_SHOW : win.SW_HIDE)
+	win.SetWindowTextW(g.frame.title, screen_temp_wstring(title))
+	win.SetWindowTextW(g.frame.next, screen_temp_wstring(next_text))
+	win.EnableWindow(g.frame.next, win.BOOL(next_enabled))
+	win.EnableWindow(g.frame.cancel, win.BOOL(cancel_enabled))
+	win.ShowWindow(g.frame.cancel, cancel_visible ? win.SW_SHOW : win.SW_HIDE)
 }
 
 paint_spinner :: proc(hdc: win.HDC, spinner_y: i32) {
-	dpi := i32(g_dpi)
+	dpi := i32(g.dpi)
 	center_x := f32((SPINNER_X + SPINNER_SIZE / 2) * dpi / 96)
 	center_y := f32((spinner_y + SPINNER_SIZE / 2) * dpi / 96)
 	radius := f32(6 * dpi / 96)
@@ -884,7 +887,7 @@ paint_spinner :: proc(hdc: win.HDC, spinner_y: i32) {
 	win.SelectObject(hdc, win.GetStockObject(win.NULL_PEN))
 
 	for i in 0 ..< 8 {
-		age := (g_spinner_frame - i + 8) % 8
+		age := (g.spinner_frame - i + 8) % 8
 		shade := u8(40 + age * 26)
 		brush := win.CreateSolidBrush(win.RGB(shade, shade, shade))
 		win.SelectObject(hdc, win.HGDIOBJ(brush))
@@ -903,23 +906,23 @@ refresh_installer_screen :: proc(screen: win.HWND) -> bool {
 	nightly_text := win.GetDlgItem(screen, i32(Installer_Screen_Control.Nightly_Text))
 	path_check := win.GetDlgItem(screen, i32(Installer_Screen_Control.Path_Check))
 	license_check := win.GetDlgItem(screen, i32(Installer_Screen_Control.License_Check))
-	has_releases := len(g_releases) > 0
-	release_list_enabled := has_releases && !g_nightly
-	add_path := g_add_path && !g_already_in_path
+	has_releases := len(g.releases) > 0
+	release_list_enabled := has_releases && !g.nightly
+	add_path := g.add_path && !g.already_in_path
 	path_state: win.WPARAM = add_path ? win.BST_CHECKED : win.BST_UNCHECKED
 	win.EnableWindow(release, win.BOOL(has_releases))
 	win.EnableWindow(release_list, win.BOOL(release_list_enabled))
-	win.EnableWindow(nightly_text, win.BOOL(g_nightly))
-	win.EnableWindow(path_check, win.BOOL(!g_already_in_path))
+	win.EnableWindow(nightly_text, win.BOOL(g.nightly))
+	win.EnableWindow(path_check, win.BOOL(!g.already_in_path))
 	win.SendMessageW(path_check, win.BM_SETCHECK, path_state, 0)
-	win.EnableWindow(license_check, win.BOOL(g_install_sdk))
+	win.EnableWindow(license_check, win.BOOL(g.install_sdk))
 	can_continue := true
 
-	if !g_releases_fetched {
+	if !g.releases_fetched {
 		can_continue = false
 	}
 
-	if g_install_sdk && !g_license_accepted {
+	if g.install_sdk && !g.license_accepted {
 		can_continue = false
 	}
 
@@ -930,7 +933,7 @@ show_installer_screen :: proc() {
 	create_new_screen(.Installer)
 	y: i32 = 12
 	create_control(
-		g_screen,
+		g.screen,
 		0,
 		"STATIC",
 		"Which version do you want to install?",
@@ -942,11 +945,11 @@ show_installer_screen :: proc() {
 	)
 	y += 23
 
-	if g_releases_fetched {
+	if g.releases_fetched {
 		radio_style := win.WS_TABSTOP | win.WS_GROUP | win.BS_AUTORADIOBUTTON
 
 		release := create_control(
-			g_screen,
+			g.screen,
 			i32(Installer_Screen_Control.Release),
 			"BUTTON",
 			"&Release:",
@@ -958,7 +961,7 @@ show_installer_screen :: proc() {
 		)
 
 		nightly := create_control(
-			g_screen,
+			g.screen,
 			i32(Installer_Screen_Control.Nightly),
 			"BUTTON",
 			"Latest ni&ghtly build:",
@@ -972,7 +975,7 @@ show_installer_screen :: proc() {
 		combo_style := win.WS_TABSTOP | win.WS_GROUP | win.WS_VSCROLL | win.CBS_DROPDOWNLIST
 
 		combo := create_control(
-			g_screen,
+			g.screen,
 			i32(Installer_Screen_Control.Release_List),
 			"COMBOBOX",
 			"",
@@ -984,10 +987,10 @@ show_installer_screen :: proc() {
 		)
 
 		create_control(
-			g_screen,
+			g.screen,
 			i32(Installer_Screen_Control.Nightly_Text),
 			"STATIC",
-			g_latest_nightly.version,
+			g.latest_nightly.version,
 			win.SS_CENTERIMAGE,
 			183,
 			y + 25,
@@ -995,7 +998,7 @@ show_installer_screen :: proc() {
 			20,
 		)
 
-		for r, i in g_releases {
+		for r, i in g.releases {
 			label := i == 0 ? screen_tprintf("%s (latest)", r.tag) : r.tag
 
 			win.SendMessageW(
@@ -1006,11 +1009,11 @@ show_installer_screen :: proc() {
 			)
 		}
 
-		win.SendMessageW(combo, win.CB_SETCURSEL, uintptr(g_release_index), 0)
-		win.SendMessageW(g_nightly ? nightly : release, win.BM_SETCHECK, win.BST_CHECKED, 0)
+		win.SendMessageW(combo, win.CB_SETCURSEL, uintptr(g.release_index), 0)
+		win.SendMessageW(g.nightly ? nightly : release, win.BM_SETCHECK, win.BST_CHECKED, 0)
 	} else {
 		create_control(
-			g_screen,
+			g.screen,
 			0,
 			"STATIC",
 			"Fetching latest release information.",
@@ -1021,18 +1024,18 @@ show_installer_screen :: proc() {
 			20,
 		)
 
-		win.SetTimer(g_screen, SPINNER_TIMER, 100, nil)
+		win.SetTimer(g.screen, SPINNER_TIMER, 100, nil)
 	}
 
 	y += 57
-	create_control(g_screen, 0, "STATIC", "Install Odin to:", 0, 32, y, 456, 20)
+	create_control(g.screen, 0, "STATIC", "Install Odin to:", 0, 32, y, 456, 20)
 	edit_style := win.WS_TABSTOP | win.WS_BORDER | win.ES_AUTOHSCROLL
 
 	create_control(
-		g_screen,
+		g.screen,
 		i32(Installer_Screen_Control.Dir_Edit),
 		"EDIT",
-		g_install_dir,
+		g.install_dir,
 		edit_style,
 		32,
 		y + 20,
@@ -1041,7 +1044,7 @@ show_installer_screen :: proc() {
 	)
 
 	create_control(
-		g_screen,
+		g.screen,
 		i32(Installer_Screen_Control.Browse),
 		"BUTTON",
 		"B&rowse...",
@@ -1057,7 +1060,7 @@ show_installer_screen :: proc() {
 	check_style := win.WS_TABSTOP | win.BS_AUTOCHECKBOX
 
 	path_check := create_control(
-		g_screen,
+		g.screen,
 		i32(Installer_Screen_Control.Path_Check),
 		"BUTTON",
 		path_text,
@@ -1071,7 +1074,7 @@ show_installer_screen :: proc() {
 	y += 24
 
 	sdk_check := create_control(
-		g_screen,
+		g.screen,
 		i32(Installer_Screen_Control.SDK_Check),
 		"BUTTON",
 		"Download the Windows &SDK and MSVC runtime libraries",
@@ -1082,10 +1085,10 @@ show_installer_screen :: proc() {
 		20,
 	)
 
-	g_sdk_note_y = y + 22
+	g.sdk_note_y = y + 22
 	y += 60
 	license_check := create_control(
-		g_screen,
+		g.screen,
 		i32(Installer_Screen_Control.License_Check),
 		"BUTTON",
 		"I &accept the",
@@ -1098,18 +1101,18 @@ show_installer_screen :: proc() {
 
 	check_size: win.SIZE
 	win.SendMessageW(license_check, win.BCM_GETIDEALSIZE, 0, transmute(win.LPARAM)&check_size)
-	check_height := 20 * i32(g_dpi) / 96
+	check_height := 20 * i32(g.dpi) / 96
 	win.SetWindowPos(license_check, nil, 0, 0, check_size.cx, check_height, win.SWP_NOMOVE)
-	hdc := win.GetDC(g_screen)
-	win.SelectObject(hdc, win.HGDIOBJ(g_font))
+	hdc := win.GetDC(g.screen)
+	win.SelectObject(hdc, win.HGDIOBJ(g.font))
 	text_metrics: win.TEXTMETRICW
 	win.GetTextMetricsW(hdc, &text_metrics)
 	space_size: win.SIZE
 	win.GetTextExtentPoint32W(hdc, win.L(" "), 1, &space_size)
-	win.ReleaseDC(g_screen, hdc)
+	win.ReleaseDC(g.screen, hdc)
 
 	license_link := create_control(
-		g_screen,
+		g.screen,
 		i32(Installer_Screen_Control.License_Link),
 		"SysLink",
 		"<a>Microsoft Visual Studio Build Tools license terms</a>",
@@ -1120,25 +1123,25 @@ show_installer_screen :: proc() {
 		0,
 	)
 
-	link_x := 50 * i32(g_dpi) / 96 + check_size.cx + space_size.cx
-	link_y := y * i32(g_dpi) / 96 + (check_height - text_metrics.tmHeight) / 2
-	link_width := 488 * i32(g_dpi) / 96 - link_x
+	link_x := 50 * i32(g.dpi) / 96 + check_size.cx + space_size.cx
+	link_y := y * i32(g.dpi) / 96 + (check_height - text_metrics.tmHeight) / 2
+	link_width := 488 * i32(g.dpi) / 96 - link_x
 	link_height := text_metrics.tmHeight
 	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
 
-	add_disabled_tooltip(g_screen, path_check, "Already in PATH.")
-	g_already_in_path = is_dir_in_path(g_install_dir)
+	add_disabled_tooltip(g.screen, path_check, "Already in PATH.")
+	g.already_in_path = is_dir_in_path(g.install_dir)
 
 	win.SendMessageW(
 		sdk_check,
 		win.BM_SETCHECK,
-		g_install_sdk ? win.BST_CHECKED : win.BST_UNCHECKED,
+		g.install_sdk ? win.BST_CHECKED : win.BST_UNCHECKED,
 		0,
 	)
 
-	license_state: win.WPARAM = g_license_accepted ? win.BST_CHECKED : win.BST_UNCHECKED
+	license_state: win.WPARAM = g.license_accepted ? win.BST_CHECKED : win.BST_UNCHECKED
 	win.SendMessageW(license_check, win.BM_SETCHECK, license_state, 0)
-	can_continue := refresh_installer_screen(g_screen)
+	can_continue := refresh_installer_screen(g.screen)
 
 	set_frame_state(
 		title = "This program installs the Odin Programming Language.",
@@ -1155,7 +1158,7 @@ installer_screen_proc :: proc "system" (
 	wparam: win.WPARAM,
 	lparam: win.LPARAM,
 ) -> win.LRESULT {
-	context = g_ctx
+	context = g.ctx
 
 	switch msg {
 	case win.WM_COMMAND:
@@ -1166,8 +1169,8 @@ installer_screen_proc :: proc "system" (
 		case .Release_List:
 			if code == win.CBN_SELCHANGE {
 				combo := win.GetDlgItem(hwnd, i32(Installer_Screen_Control.Release_List))
-				g_release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
-				g_nightly = false
+				g.release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
+				g.nightly = false
 
 				win.CheckRadioButton(
 					hwnd,
@@ -1177,30 +1180,30 @@ installer_screen_proc :: proc "system" (
 				)
 
 				can_continue := refresh_installer_screen(hwnd)
-				win.EnableWindow(g_frame.next, win.BOOL(can_continue))
+				win.EnableWindow(g.frame.next, win.BOOL(can_continue))
 			}
 		case .Release, .Nightly, .Path_Check, .SDK_Check, .License_Check:
 			if code == win.BN_CLICKED {
 				path_check := win.GetDlgItem(hwnd, i32(Installer_Screen_Control.Path_Check))
 
 				if win.IsWindowEnabled(path_check) {
-					g_add_path = is_checked(hwnd, i32(Installer_Screen_Control.Path_Check))
+					g.add_path = is_checked(hwnd, i32(Installer_Screen_Control.Path_Check))
 				}
 
-				g_nightly = is_checked(hwnd, i32(Installer_Screen_Control.Nightly))
-				g_install_sdk = is_checked(hwnd, i32(Installer_Screen_Control.SDK_Check))
-				g_license_accepted = is_checked(hwnd, i32(Installer_Screen_Control.License_Check))
+				g.nightly = is_checked(hwnd, i32(Installer_Screen_Control.Nightly))
+				g.install_sdk = is_checked(hwnd, i32(Installer_Screen_Control.SDK_Check))
+				g.license_accepted = is_checked(hwnd, i32(Installer_Screen_Control.License_Check))
 				can_continue := refresh_installer_screen(hwnd)
-				win.EnableWindow(g_frame.next, win.BOOL(can_continue))
+				win.EnableWindow(g.frame.next, win.BOOL(can_continue))
 			}
 		case .Dir_Edit:
 			if code == win.EN_CHANGE {
 				dir_buf: [win.MAX_PATH]u16
 				dir_edit_id := i32(Installer_Screen_Control.Dir_Edit)
 				win.GetDlgItemTextW(hwnd, dir_edit_id, &dir_buf[0], win.MAX_PATH)
-				dir := win.wstring_to_utf8(g_install_dir_buf[:], cstring16(&dir_buf[0]))
-				g_install_dir = strings.trim_right(strings.trim_space(dir), "\\/")
-				g_already_in_path = is_dir_in_path(g_install_dir)
+				dir := win.wstring_to_utf8(g.install_dir_buf[:], cstring16(&dir_buf[0]))
+				g.install_dir = strings.trim_right(strings.trim_space(dir), "\\/")
+				g.already_in_path = is_dir_in_path(g.install_dir)
 				refresh_installer_screen(hwnd)
 			}
 		case .Browse:
@@ -1208,7 +1211,7 @@ installer_screen_proc :: proc "system" (
 				display: [win.MAX_PATH]u16
 
 				bi := win.BROWSEINFOW {
-					hwndOwner = g_hwnd,
+					hwndOwner = g.hwnd,
 					pszDisplayName = &display[0],
 					lpszTitle = "Choose the folder to install Odin into:",
 					ulFlags = win.BIF_RETURNONLYFSDIRS | win.BIF_NEWDIALOGSTYLE,
@@ -1235,7 +1238,7 @@ installer_screen_proc :: proc "system" (
 		nm := cast(^win.NMHDR)uintptr(lparam)
 
 		if nm.code == NM_CLICK || nm.code == NM_RETURN {
-			win.ShellExecuteW(g_hwnd, "open", LICENSE_URL, nil, nil, win.SW_SHOWNORMAL)
+			win.ShellExecuteW(g.hwnd, "open", LICENSE_URL, nil, nil, win.SW_SHOWNORMAL)
 		}
 
 		return 0
@@ -1244,19 +1247,19 @@ installer_screen_proc :: proc "system" (
 		ps: win.PAINTSTRUCT
 		hdc := win.BeginPaint(hwnd, &ps)
 
-		if !g_releases_fetched {
+		if !g.releases_fetched {
 			paint_spinner(hdc, INSTALLER_SPINNER_Y)
 		}
 
-		dpi := i32(g_dpi)
+		dpi := i32(g.dpi)
 		win.SetBkMode(hdc, .TRANSPARENT)
 		win.SetTextColor(hdc, win.GetSysColor(win.COLOR_BTNTEXT))
 		note_left := 50 * dpi / 96
 		note_right := 488 * dpi / 96
-		note_top := g_sdk_note_y * dpi / 96
+		note_top := g.sdk_note_y * dpi / 96
 		note_line_height := 16 * dpi / 96
 
-		if g_msvc_found {
+		if g.msvc_found {
 			note := []string {
 				"Not needed: Already present on system. If installed anyways, then the Odin compiler will have its own set of these libraries.",
 			}
@@ -1276,22 +1279,22 @@ installer_screen_proc :: proc "system" (
 		return 0
 
 	case win.WM_TIMER:
-		g_spinner_frame = (g_spinner_frame + 1) % 8
+		g.spinner_frame = (g.spinner_frame + 1) % 8
 
 		spinner_rect := win.RECT {
-			SPINNER_X * i32(g_dpi) / 96,
-			INSTALLER_SPINNER_Y * i32(g_dpi) / 96,
-			(SPINNER_X + SPINNER_SIZE) * i32(g_dpi) / 96,
-			(INSTALLER_SPINNER_Y + SPINNER_SIZE) * i32(g_dpi) / 96,
+			SPINNER_X * i32(g.dpi) / 96,
+			INSTALLER_SPINNER_Y * i32(g.dpi) / 96,
+			(SPINNER_X + SPINNER_SIZE) * i32(g.dpi) / 96,
+			(INSTALLER_SPINNER_Y + SPINNER_SIZE) * i32(g.dpi) / 96,
 		}
 
 		win.InvalidateRect(hwnd, &spinner_rect, true)
 		return 0
 
 	case WM_APP_NEXT:
-		if len(g_install_dir) < 3 || g_install_dir[1] != ':' {
+		if len(g.install_dir) < 3 || g.install_dir[1] != ':' {
 			win.MessageBoxW(
-				g_hwnd,
+				g.hwnd,
 				"Please enter a full install path, for example C:\\odin.",
 				"Odin Installer",
 				win.MB_ICONWARNING,
@@ -1300,23 +1303,23 @@ installer_screen_proc :: proc "system" (
 			return 0
 		}
 
-		if !is_dir_empty(g_install_dir) {
-			updater_path := fmt.tprintf("%s\\%s", g_install_dir, UPDATER_EXE)
+		if !is_dir_empty(g.install_dir) {
+			updater_path := fmt.tprintf("%s\\%s", g.install_dir, UPDATER_EXE)
 			updater_path_w := win.utf8_to_wstring(updater_path, context.temp_allocator)
 			has_updater := win.GetFileAttributesW(updater_path_w) != win.INVALID_FILE_ATTRIBUTES
-			message := fmt.tprintf("%s must be an empty folder.", g_install_dir)
+			message := fmt.tprintf("%s must be an empty folder.", g.install_dir)
 
 			if has_updater {
 				message = fmt.tprintf(
 					"%s already contains an Odin installation. To update it, run %s\\%s.",
-					g_install_dir,
-					g_install_dir,
+					g.install_dir,
+					g.install_dir,
 					UPDATER_EXE,
 				)
 			}
 
 			win.MessageBoxW(
-				g_hwnd,
+				g.hwnd,
 				win.utf8_to_wstring(message, context.temp_allocator),
 				"Odin Installer",
 				win.MB_ICONWARNING,
@@ -1330,7 +1333,7 @@ installer_screen_proc :: proc "system" (
 		return 0
 
 	case WM_APP_CANCEL:
-		win.DestroyWindow(g_hwnd)
+		win.DestroyWindow(g.hwnd)
 		return 0
 
 	case WM_APP_REBUILD, WM_APP_RELEASE_LIST_FETCHED:
@@ -1346,19 +1349,19 @@ refresh_updater_screen :: proc(screen: win.HWND) -> bool {
 	release_list := win.GetDlgItem(screen, i32(Updater_Screen_Control.Release_List))
 	nightly_text := win.GetDlgItem(screen, i32(Updater_Screen_Control.Nightly_Text))
 	license_check := win.GetDlgItem(screen, i32(Updater_Screen_Control.License_Check))
-	has_releases := len(g_releases) > 0
-	release_list_enabled := has_releases && !g_nightly
+	has_releases := len(g.releases) > 0
+	release_list_enabled := has_releases && !g.nightly
 	win.EnableWindow(release, win.BOOL(has_releases))
 	win.EnableWindow(release_list, win.BOOL(release_list_enabled))
-	win.EnableWindow(nightly_text, win.BOOL(g_nightly))
-	win.EnableWindow(license_check, win.BOOL(g_install_sdk))
+	win.EnableWindow(nightly_text, win.BOOL(g.nightly))
+	win.EnableWindow(license_check, win.BOOL(g.install_sdk))
 	can_continue := true
 
-	if !g_releases_fetched {
+	if !g.releases_fetched {
 		can_continue = false
 	}
 
-	if g_install_sdk && !g_license_accepted {
+	if g.install_sdk && !g.license_accepted {
 		can_continue = false
 	}
 
@@ -1370,10 +1373,10 @@ show_updater_screen :: proc() {
 	y: i32 = 12
 
 	create_control(
-		g_screen,
+		g.screen,
 		0,
 		"STATIC",
-		screen_tprintf("Current version: %s", g_current_version),
+		screen_tprintf("Current version: %s", g.current_version),
 		win.SS_ENDELLIPSIS,
 		32,
 		y,
@@ -1383,7 +1386,7 @@ show_updater_screen :: proc() {
 
 	y += UPDATER_TEXT_HEIGHT
 	create_control(
-		g_screen,
+		g.screen,
 		0,
 		"STATIC",
 		"Which version do you want to switch to?",
@@ -1395,11 +1398,11 @@ show_updater_screen :: proc() {
 	)
 	y += 23
 
-	if g_releases_fetched {
+	if g.releases_fetched {
 		radio_style := win.WS_TABSTOP | win.WS_GROUP | win.BS_AUTORADIOBUTTON
 
 		release := create_control(
-			g_screen,
+			g.screen,
 			i32(Updater_Screen_Control.Release),
 			"BUTTON",
 			"&Release:",
@@ -1411,7 +1414,7 @@ show_updater_screen :: proc() {
 		)
 
 		nightly := create_control(
-			g_screen,
+			g.screen,
 			i32(Updater_Screen_Control.Nightly),
 			"BUTTON",
 			"Latest ni&ghtly build:",
@@ -1425,7 +1428,7 @@ show_updater_screen :: proc() {
 		combo_style := win.WS_TABSTOP | win.WS_GROUP | win.WS_VSCROLL | win.CBS_DROPDOWNLIST
 
 		combo := create_control(
-			g_screen,
+			g.screen,
 			i32(Updater_Screen_Control.Release_List),
 			"COMBOBOX",
 			"",
@@ -1437,10 +1440,10 @@ show_updater_screen :: proc() {
 		)
 
 		create_control(
-			g_screen,
+			g.screen,
 			i32(Updater_Screen_Control.Nightly_Text),
 			"STATIC",
-			g_latest_nightly.version,
+			g.latest_nightly.version,
 			win.SS_CENTERIMAGE,
 			183,
 			y + 25,
@@ -1448,7 +1451,7 @@ show_updater_screen :: proc() {
 			20,
 		)
 
-		for r, i in g_releases {
+		for r, i in g.releases {
 			label := i == 0 ? screen_tprintf("%s (latest)", r.tag) : r.tag
 
 			win.SendMessageW(
@@ -1459,11 +1462,11 @@ show_updater_screen :: proc() {
 			)
 		}
 
-		win.SendMessageW(combo, win.CB_SETCURSEL, uintptr(g_release_index), 0)
-		win.SendMessageW(g_nightly ? nightly : release, win.BM_SETCHECK, win.BST_CHECKED, 0)
+		win.SendMessageW(combo, win.CB_SETCURSEL, uintptr(g.release_index), 0)
+		win.SendMessageW(g.nightly ? nightly : release, win.BM_SETCHECK, win.BST_CHECKED, 0)
 	} else {
 		create_control(
-			g_screen,
+			g.screen,
 			0,
 			"STATIC",
 			"Fetching latest release information.",
@@ -1474,14 +1477,14 @@ show_updater_screen :: proc() {
 			20,
 		)
 
-		win.SetTimer(g_screen, SPINNER_TIMER, 100, nil)
+		win.SetTimer(g.screen, SPINNER_TIMER, 100, nil)
 	}
 
 	y += 57
 	check_style := win.WS_TABSTOP | win.BS_AUTOCHECKBOX
 
 	sdk_check := create_control(
-		g_screen,
+		g.screen,
 		i32(Updater_Screen_Control.SDK_Check),
 		"BUTTON",
 		"Reinstall the Windows &SDK and MSVC runtime libraries",
@@ -1494,7 +1497,7 @@ show_updater_screen :: proc() {
 
 	y += 24
 	license_check := create_control(
-		g_screen,
+		g.screen,
 		i32(Updater_Screen_Control.License_Check),
 		"BUTTON",
 		"I &accept the",
@@ -1507,18 +1510,18 @@ show_updater_screen :: proc() {
 
 	check_size: win.SIZE
 	win.SendMessageW(license_check, win.BCM_GETIDEALSIZE, 0, transmute(win.LPARAM)&check_size)
-	check_height := 20 * i32(g_dpi) / 96
+	check_height := 20 * i32(g.dpi) / 96
 	win.SetWindowPos(license_check, nil, 0, 0, check_size.cx, check_height, win.SWP_NOMOVE)
-	hdc := win.GetDC(g_screen)
-	win.SelectObject(hdc, win.HGDIOBJ(g_font))
+	hdc := win.GetDC(g.screen)
+	win.SelectObject(hdc, win.HGDIOBJ(g.font))
 	text_metrics: win.TEXTMETRICW
 	win.GetTextMetricsW(hdc, &text_metrics)
 	space_size: win.SIZE
 	win.GetTextExtentPoint32W(hdc, win.L(" "), 1, &space_size)
-	win.ReleaseDC(g_screen, hdc)
+	win.ReleaseDC(g.screen, hdc)
 
 	license_link := create_control(
-		g_screen,
+		g.screen,
 		i32(Updater_Screen_Control.License_Link),
 		"SysLink",
 		"<a>Microsoft Visual Studio Build Tools license terms</a>",
@@ -1529,25 +1532,25 @@ show_updater_screen :: proc() {
 		0,
 	)
 
-	link_x := 50 * i32(g_dpi) / 96 + check_size.cx + space_size.cx
-	link_y := y * i32(g_dpi) / 96 + (check_height - text_metrics.tmHeight) / 2
-	link_width := 488 * i32(g_dpi) / 96 - link_x
+	link_x := 50 * i32(g.dpi) / 96 + check_size.cx + space_size.cx
+	link_y := y * i32(g.dpi) / 96 + (check_height - text_metrics.tmHeight) / 2
+	link_width := 488 * i32(g.dpi) / 96 - link_x
 	link_height := text_metrics.tmHeight
 	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
 
 	win.SendMessageW(
 		sdk_check,
 		win.BM_SETCHECK,
-		g_install_sdk ? win.BST_CHECKED : win.BST_UNCHECKED,
+		g.install_sdk ? win.BST_CHECKED : win.BST_UNCHECKED,
 		0,
 	)
 
-	license_state: win.WPARAM = g_license_accepted ? win.BST_CHECKED : win.BST_UNCHECKED
+	license_state: win.WPARAM = g.license_accepted ? win.BST_CHECKED : win.BST_UNCHECKED
 	win.SendMessageW(license_check, win.BM_SETCHECK, license_state, 0)
 
 	UPDATER_NOTE_GAP :: 36
 	create_control(
-		g_screen,
+		g.screen,
 		0,
 		"STATIC",
 		"Note: All files from the previous Odin version will be replaced.",
@@ -1556,10 +1559,10 @@ show_updater_screen :: proc() {
 		y + UPDATER_NOTE_GAP,
 		456,
 		20,
-		g_italic_font,
+		g.italic_font,
 	)
 
-	can_continue := refresh_updater_screen(g_screen)
+	can_continue := refresh_updater_screen(g.screen)
 
 	set_frame_state(
 		title = "This program updates the Odin Programming Language.",
@@ -1576,7 +1579,7 @@ updater_screen_proc :: proc "system" (
 	wparam: win.WPARAM,
 	lparam: win.LPARAM,
 ) -> win.LRESULT {
-	context = g_ctx
+	context = g.ctx
 	UPDATER_SPINNER_Y :: INSTALLER_SPINNER_Y + UPDATER_TEXT_HEIGHT
 
 	switch msg {
@@ -1588,8 +1591,8 @@ updater_screen_proc :: proc "system" (
 		case .Release_List:
 			if code == win.CBN_SELCHANGE {
 				combo := win.GetDlgItem(hwnd, i32(Updater_Screen_Control.Release_List))
-				g_release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
-				g_nightly = false
+				g.release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
+				g.nightly = false
 
 				win.CheckRadioButton(
 					hwnd,
@@ -1599,15 +1602,15 @@ updater_screen_proc :: proc "system" (
 				)
 
 				can_continue := refresh_updater_screen(hwnd)
-				win.EnableWindow(g_frame.next, win.BOOL(can_continue))
+				win.EnableWindow(g.frame.next, win.BOOL(can_continue))
 			}
 		case .Release, .Nightly, .SDK_Check, .License_Check:
 			if code == win.BN_CLICKED {
-				g_nightly = is_checked(hwnd, i32(Updater_Screen_Control.Nightly))
-				g_install_sdk = is_checked(hwnd, i32(Updater_Screen_Control.SDK_Check))
-				g_license_accepted = is_checked(hwnd, i32(Updater_Screen_Control.License_Check))
+				g.nightly = is_checked(hwnd, i32(Updater_Screen_Control.Nightly))
+				g.install_sdk = is_checked(hwnd, i32(Updater_Screen_Control.SDK_Check))
+				g.license_accepted = is_checked(hwnd, i32(Updater_Screen_Control.License_Check))
 				can_continue := refresh_updater_screen(hwnd)
-				win.EnableWindow(g_frame.next, win.BOOL(can_continue))
+				win.EnableWindow(g.frame.next, win.BOOL(can_continue))
 			}
 		}
 
@@ -1617,7 +1620,7 @@ updater_screen_proc :: proc "system" (
 		nm := cast(^win.NMHDR)uintptr(lparam)
 
 		if nm.code == NM_CLICK || nm.code == NM_RETURN {
-			win.ShellExecuteW(g_hwnd, "open", LICENSE_URL, nil, nil, win.SW_SHOWNORMAL)
+			win.ShellExecuteW(g.hwnd, "open", LICENSE_URL, nil, nil, win.SW_SHOWNORMAL)
 		}
 
 		return 0
@@ -1626,7 +1629,7 @@ updater_screen_proc :: proc "system" (
 		ps: win.PAINTSTRUCT
 		hdc := win.BeginPaint(hwnd, &ps)
 
-		if !g_releases_fetched {
+		if !g.releases_fetched {
 			paint_spinner(hdc, UPDATER_SPINNER_Y)
 		}
 
@@ -1634,13 +1637,13 @@ updater_screen_proc :: proc "system" (
 		return 0
 
 	case win.WM_TIMER:
-		g_spinner_frame = (g_spinner_frame + 1) % 8
+		g.spinner_frame = (g.spinner_frame + 1) % 8
 
 		spinner_rect := win.RECT {
-			SPINNER_X * i32(g_dpi) / 96,
-			UPDATER_SPINNER_Y * i32(g_dpi) / 96,
-			(SPINNER_X + SPINNER_SIZE) * i32(g_dpi) / 96,
-			(UPDATER_SPINNER_Y + SPINNER_SIZE) * i32(g_dpi) / 96,
+			SPINNER_X * i32(g.dpi) / 96,
+			UPDATER_SPINNER_Y * i32(g.dpi) / 96,
+			(SPINNER_X + SPINNER_SIZE) * i32(g.dpi) / 96,
+			(UPDATER_SPINNER_Y + SPINNER_SIZE) * i32(g.dpi) / 96,
 		}
 
 		win.InvalidateRect(hwnd, &spinner_rect, true)
@@ -1652,7 +1655,7 @@ updater_screen_proc :: proc "system" (
 		return 0
 
 	case WM_APP_CANCEL:
-		win.DestroyWindow(g_hwnd)
+		win.DestroyWindow(g.hwnd)
 		return 0
 
 	case WM_APP_REBUILD, WM_APP_RELEASE_LIST_FETCHED:
@@ -1664,23 +1667,23 @@ updater_screen_proc :: proc "system" (
 }
 
 start_install_worker :: proc() {
-	g_path_added = false
-	g_current_step = .Odin
-	g_progress_status = ""
-	g_progress_pos = 0
-	g_progress_marquee = false
+	g.path_added = false
+	g.current_step = .Odin
+	g.progress_status = ""
+	g.progress_pos = 0
+	g.progress_marquee = false
 	win.CreateThread(nil, 0, install_worker, nil, 0, nil)
 }
 
 cancel_install_worker :: proc() -> bool {
 	_, cancelled := intrinsics.atomic_compare_exchange_strong(
-		&g_cancel_state,
+		&g.cancel_state,
 		CANCEL_NONE,
 		CANCEL_REQUESTED,
 	)
 
 	if cancelled {
-		child := win.HANDLE(intrinsics.atomic_load(&g_child_process))
+		child := win.HANDLE(intrinsics.atomic_load(&g.child_process))
 
 		if child != nil {
 			win.TerminateProcess(child, 1)
@@ -1695,7 +1698,7 @@ show_installer_progress_screen :: proc() {
 	bar_y := progress_status_y() + 26
 
 	progress_bar := create_control(
-		g_screen,
+		g.screen,
 		PROGRESS_ID,
 		"msctls_progress32",
 		"",
@@ -1708,7 +1711,7 @@ show_installer_progress_screen :: proc() {
 
 	win.SendMessageW(progress_bar, win.PBM_SETRANGE32, 0, 1000)
 	apply_progress(progress_bar)
-	cancel_allowed := intrinsics.atomic_load(&g_cancel_state) != CANCEL_COMMITTED
+	cancel_allowed := intrinsics.atomic_load(&g.cancel_state) != CANCEL_COMMITTED
 
 	set_frame_state(
 		title = "Please wait while Odin is being installed.",
@@ -1724,7 +1727,7 @@ installer_progress_screen_proc :: proc "system" (
 	wparam: win.WPARAM,
 	lparam: win.LPARAM,
 ) -> win.LRESULT {
-	context = g_ctx
+	context = g.ctx
 
 	switch msg {
 	case win.WM_PAINT:
@@ -1736,10 +1739,10 @@ installer_progress_screen_proc :: proc "system" (
 
 	case WM_APP_SET_PROGRESS_STATUS, WM_APP_SET_STEP:
 		panel_rect := win.RECT {
-			PANEL_X * i32(g_dpi) / 96,
-			PANEL_Y * i32(g_dpi) / 96,
-			(PANEL_X + PANEL_WIDTH) * i32(g_dpi) / 96,
-			(progress_status_y() + 20) * i32(g_dpi) / 96,
+			PANEL_X * i32(g.dpi) / 96,
+			PANEL_Y * i32(g.dpi) / 96,
+			(PANEL_X + PANEL_WIDTH) * i32(g.dpi) / 96,
+			(progress_status_y() + 20) * i32(g.dpi) / 96,
 		}
 
 		win.InvalidateRect(hwnd, &panel_rect, false)
@@ -1773,7 +1776,7 @@ show_updater_progress_screen :: proc() {
 	bar_y := progress_status_y() + 26
 
 	progress_bar := create_control(
-		g_screen,
+		g.screen,
 		PROGRESS_ID,
 		"msctls_progress32",
 		"",
@@ -1786,7 +1789,7 @@ show_updater_progress_screen :: proc() {
 
 	win.SendMessageW(progress_bar, win.PBM_SETRANGE32, 0, 1000)
 	apply_progress(progress_bar)
-	cancel_allowed := intrinsics.atomic_load(&g_cancel_state) != CANCEL_COMMITTED
+	cancel_allowed := intrinsics.atomic_load(&g.cancel_state) != CANCEL_COMMITTED
 
 	set_frame_state(
 		title = "Please wait while Odin is being updated.",
@@ -1802,7 +1805,7 @@ updater_progress_screen_proc :: proc "system" (
 	wparam: win.WPARAM,
 	lparam: win.LPARAM,
 ) -> win.LRESULT {
-	context = g_ctx
+	context = g.ctx
 
 	switch msg {
 	case win.WM_PAINT:
@@ -1814,10 +1817,10 @@ updater_progress_screen_proc :: proc "system" (
 
 	case WM_APP_SET_PROGRESS_STATUS, WM_APP_SET_STEP:
 		panel_rect := win.RECT {
-			PANEL_X * i32(g_dpi) / 96,
-			PANEL_Y * i32(g_dpi) / 96,
-			(PANEL_X + PANEL_WIDTH) * i32(g_dpi) / 96,
-			(progress_status_y() + 20) * i32(g_dpi) / 96,
+			PANEL_X * i32(g.dpi) / 96,
+			PANEL_Y * i32(g.dpi) / 96,
+			(PANEL_X + PANEL_WIDTH) * i32(g.dpi) / 96,
+			(progress_status_y() + 20) * i32(g.dpi) / 96,
 		}
 
 		win.InvalidateRect(hwnd, &panel_rect, false)
@@ -1847,15 +1850,15 @@ updater_progress_screen_proc :: proc "system" (
 }
 
 progress_status_y :: proc() -> i32 {
-	rows: i32 = g_install_sdk ? 4 : 2
+	rows: i32 = g.install_sdk ? 4 : 2
 	checklist_bottom := PANEL_Y + rows * CHECK_ROW_HEIGHT
-	screen_height := g_client_height - 50 - BODY_Y
+	screen_height := g.client_height - 50 - BODY_Y
 	PROGRESS_BLOCK_HEIGHT :: 46
 	return checklist_bottom + (screen_height - checklist_bottom - PROGRESS_BLOCK_HEIGHT) / 2
 }
 
 paint_progress_panel :: proc(hdc: win.HDC) {
-	dpi := i32(g_dpi)
+	dpi := i32(g.dpi)
 	status_y := progress_status_y()
 	panel_width := PANEL_WIDTH * dpi / 96
 	panel_height := (status_y + 20 - PANEL_Y) * dpi / 96
@@ -1867,24 +1870,24 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 	win.SetBkMode(mem_dc, .TRANSPARENT)
 
 	paint_row :: proc(dc: win.HDC, row: i32, step: Install_Step, label: string) {
-		dpi := i32(g_dpi)
+		dpi := i32(g.dpi)
 		row_height := CHECK_ROW_HEIGHT * dpi / 96
 		icon_width := 20 * dpi / 96
 		y := row * row_height
 		icon_rect := win.RECT{0, y, icon_width, y + row_height}
 		icon_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00000001)
-		win.SelectObject(dc, win.HGDIOBJ(g_marlett_font))
+		win.SelectObject(dc, win.HGDIOBJ(g.marlett_font))
 
-		if step < g_current_step {
+		if step < g.current_step {
 			win.SetTextColor(dc, win.RGB(0, 140, 0))
 			win.DrawTextW(dc, "a", 1, &icon_rect, icon_format)
-		} else if step == g_current_step {
+		} else if step == g.current_step {
 			win.SetTextColor(dc, win.GetSysColor(win.COLOR_BTNTEXT))
 			win.DrawTextW(dc, "4", 1, &icon_rect, icon_format)
 		}
 
-		label_color: i32 = step > g_current_step ? win.COLOR_GRAYTEXT : win.COLOR_BTNTEXT
-		label_font := step == g_current_step ? g_bold_font : g_font
+		label_color: i32 = step > g.current_step ? win.COLOR_GRAYTEXT : win.COLOR_BTNTEXT
+		label_font := step == g.current_step ? g.bold_font : g.font
 		label_rect := win.RECT{icon_width + 4 * dpi / 96, y, PANEL_WIDTH * dpi / 96, y + row_height}
 		label_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00008000 | 0x00000800)
 		win.SelectObject(dc, win.HGDIOBJ(label_font))
@@ -1894,9 +1897,9 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 		win.DrawTextW(dc, label_w, -1, &label_rect, label_format)
 	}
 
-	finish_label := g_is_updater ? "Finishing the update" : "Finishing the installation"
+	finish_label := g.is_updater ? "Finishing the update" : "Finishing the installation"
 
-	if g_install_sdk {
+	if g.install_sdk {
 		paint_row(mem_dc, 0, .Odin, "Odin compiler")
 		paint_row(mem_dc, 1, .MSVC, "MSVC runtime libraries")
 		paint_row(mem_dc, 2, .SDK, "Windows SDK")
@@ -1910,10 +1913,10 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 	status_bottom := (status_y - PANEL_Y + 20) * dpi / 96
 	status_rect := win.RECT{0, status_top, panel_width, status_bottom}
 	text_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00008000 | 0x00000800)
-	win.SelectObject(mem_dc, win.HGDIOBJ(g_font))
+	win.SelectObject(mem_dc, win.HGDIOBJ(g.font))
 	win.SetTextColor(mem_dc, win.GetSysColor(win.COLOR_BTNTEXT))
 	status_buf: [1024]u16
-	status_w := win.utf8_to_wstring(status_buf[:], g_progress_status)
+	status_w := win.utf8_to_wstring(status_buf[:], g.progress_status)
 	win.DrawTextW(mem_dc, status_w, -1, &status_rect, text_format)
 
 	win.BitBlt(
@@ -1935,7 +1938,7 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 apply_progress :: proc(progress_bar: win.HWND) {
 	style := win.GetWindowLongW(progress_bar, win.GWL_STYLE)
 
-	if g_progress_marquee {
+	if g.progress_marquee {
 		if style & win.PBS_MARQUEE == 0 {
 			win.SetWindowLongW(progress_bar, win.GWL_STYLE, style | win.PBS_MARQUEE)
 		}
@@ -1947,16 +1950,16 @@ apply_progress :: proc(progress_bar: win.HWND) {
 			win.SetWindowLongW(progress_bar, win.GWL_STYLE, style & ~i32(win.PBS_MARQUEE))
 		}
 
-		win.SendMessageW(progress_bar, win.PBM_SETPOS, uintptr(g_progress_pos), 0)
+		win.SendMessageW(progress_bar, win.PBM_SETPOS, uintptr(g.progress_pos), 0)
 	}
 }
 
 show_installer_finished_screen :: proc(ok: bool, cancelled: bool) {
 	create_new_screen(.Installer_Finished)
-	g_finished_ok = ok
-	g_finished_cancelled = cancelled
+	g.finished_ok = ok
+	g.finished_cancelled = cancelled
 	title := "Something went wrong."
-	text := screen_tprintf("The installation did not complete.\n\n%s", g_error)
+	text := screen_tprintf("The installation did not complete.\n\n%s", g.error)
 
 	if cancelled {
 		title = "The installation was cancelled."
@@ -1968,12 +1971,12 @@ show_installer_finished_screen :: proc(ok: bool, cancelled: bool) {
 	}
 
 	if ok {
-		updater_note := screen_tprintf("To update Odin, run %s\\%s", g_install_dir, UPDATER_EXE)
-		note_height := text_height(updater_note, g_italic_font, 456)
-		note_y := g_client_height - 50 - BODY_Y - 10 - note_height
+		updater_note := screen_tprintf("To update Odin, run %s\\%s", g.install_dir, UPDATER_EXE)
+		note_height := text_height(updater_note, g.italic_font, 456)
+		note_y := g.client_height - 50 - BODY_Y - 10 - note_height
 
 		create_control(
-			g_screen,
+			g.screen,
 			0,
 			"STATIC",
 			updater_note,
@@ -1982,11 +1985,11 @@ show_installer_finished_screen :: proc(ok: bool, cancelled: bool) {
 			note_y,
 			456,
 			note_height,
-			g_italic_font,
+			g.italic_font,
 		)
 	} else {
-		error_height := g_client_height - 122
-		create_control(g_screen, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
+		error_height := g.client_height - 122
+		create_control(g.screen, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
 	}
 
 	set_frame_state(title = title, next_text = "&Finish", next_enabled = true)
@@ -1998,18 +2001,18 @@ installer_finished_screen_proc :: proc "system" (
 	wparam: win.WPARAM,
 	lparam: win.LPARAM,
 ) -> win.LRESULT {
-	context = g_ctx
+	context = g.ctx
 
 	switch msg {
 	case WM_APP_NEXT, WM_APP_CANCEL:
-		win.DestroyWindow(g_hwnd)
+		win.DestroyWindow(g.hwnd)
 		return 0
 
 	case win.WM_PAINT:
 		ps: win.PAINTSTRUCT
 		hdc := win.BeginPaint(hwnd, &ps)
 
-		if g_finished_ok {
+		if g.finished_ok {
 			paint_finished_items(hdc)
 		}
 
@@ -2017,7 +2020,7 @@ installer_finished_screen_proc :: proc "system" (
 		return 0
 
 	case WM_APP_REBUILD:
-		show_installer_finished_screen(g_finished_ok, g_finished_cancelled)
+		show_installer_finished_screen(g.finished_ok, g.finished_cancelled)
 		return 0
 	}
 
@@ -2026,10 +2029,10 @@ installer_finished_screen_proc :: proc "system" (
 
 show_updater_finished_screen :: proc(ok: bool, cancelled: bool) {
 	create_new_screen(.Updater_Finished)
-	g_finished_ok = ok
-	g_finished_cancelled = cancelled
+	g.finished_ok = ok
+	g.finished_cancelled = cancelled
 	title := "Something went wrong."
-	text := screen_tprintf("The update did not complete.\n\n%s", g_error)
+	text := screen_tprintf("The update did not complete.\n\n%s", g.error)
 
 	if cancelled {
 		title = "The update was cancelled."
@@ -2041,8 +2044,8 @@ show_updater_finished_screen :: proc(ok: bool, cancelled: bool) {
 	}
 
 	if !ok {
-		error_height := g_client_height - 122
-		create_control(g_screen, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
+		error_height := g.client_height - 122
+		create_control(g.screen, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
 	}
 
 	set_frame_state(title = title, next_text = "&Finish", next_enabled = true)
@@ -2054,18 +2057,18 @@ updater_finished_screen_proc :: proc "system" (
 	wparam: win.WPARAM,
 	lparam: win.LPARAM,
 ) -> win.LRESULT {
-	context = g_ctx
+	context = g.ctx
 
 	switch msg {
 	case WM_APP_NEXT, WM_APP_CANCEL:
-		win.DestroyWindow(g_hwnd)
+		win.DestroyWindow(g.hwnd)
 		return 0
 
 	case win.WM_PAINT:
 		ps: win.PAINTSTRUCT
 		hdc := win.BeginPaint(hwnd, &ps)
 
-		if g_finished_ok {
+		if g.finished_ok {
 			paint_finished_items(hdc)
 		}
 
@@ -2073,7 +2076,7 @@ updater_finished_screen_proc :: proc "system" (
 		return 0
 
 	case WM_APP_REBUILD:
-		show_updater_finished_screen(g_finished_ok, g_finished_cancelled)
+		show_updater_finished_screen(g.finished_ok, g.finished_cancelled)
 		return 0
 	}
 
@@ -2092,7 +2095,7 @@ paint_text_parts :: proc(
 	line_y := top
 
 	for part, i in parts {
-		part_font := i % 2 == 1 ? g_bold_font : g_font
+		part_font := i % 2 == 1 ? g.bold_font : g.font
 		win.SelectObject(hdc, win.HGDIOBJ(part_font))
 		part_buf: [win.MAX_PATH + 64]u16
 		part_w := win.utf8_to_utf16(part_buf[:], part)
@@ -2140,10 +2143,10 @@ paint_text_parts :: proc(
 
 paint_finished_items :: proc(hdc: win.HDC) {
 	paint_item :: proc(hdc: win.HDC, y: ^i32, parts: []string) {
-		dpi := i32(g_dpi)
+		dpi := i32(g.dpi)
 		icon_rect := win.RECT{32 * dpi / 96, y^, 52 * dpi / 96, y^ + 20 * dpi / 96}
 		icon_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00000001)
-		win.SelectObject(hdc, win.HGDIOBJ(g_marlett_font))
+		win.SelectObject(hdc, win.HGDIOBJ(g.marlett_font))
 		win.SetTextColor(hdc, win.RGB(0, 140, 0))
 		win.DrawTextW(hdc, "a", 1, &icon_rect, icon_format)
 		win.SetTextColor(hdc, win.GetSysColor(win.COLOR_BTNTEXT))
@@ -2154,17 +2157,17 @@ paint_finished_items :: proc(hdc: win.HDC) {
 	}
 
 	win.SetBkMode(hdc, .TRANSPARENT)
-	y := 18 * i32(g_dpi) / 96
-	paint_item(hdc, &y, {"", g_installed_name, " installed to ", g_install_dir})
+	y := 18 * i32(g.dpi) / 96
+	paint_item(hdc, &y, {"", g.installed_name, " installed to ", g.install_dir})
 
-	if g_install_sdk {
+	if g.install_sdk {
 		sdk_dir_buf: [win.MAX_PATH * 4 + 64]u8
-		sdk_dir := fmt.bprintf(sdk_dir_buf[:], "%s\\bin\\msvc", g_install_dir)
+		sdk_dir := fmt.bprintf(sdk_dir_buf[:], "%s\\bin\\msvc", g.install_dir)
 		paint_item(hdc, &y, {"Windows libraries installed to ", sdk_dir})
 	}
 
-	if g_path_added {
-		paint_item(hdc, &y, {"", g_install_dir, " added to user's PATH"})
+	if g.path_added {
+		paint_item(hdc, &y, {"", g.install_dir, " added to user's PATH"})
 	}
 }
 
@@ -2174,17 +2177,17 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	context = runtime.default_context()
 
 	ok := false
-	temp_dir := fmt.tprintf("%s\\.odin-installer-tmp", g_install_dir)
+	temp_dir := fmt.tprintf("%s\\.odin-installer-tmp", g.install_dir)
 	staging_odin := fmt.tprintf("%s\\odin", temp_dir)
-	manifest_path := fmt.tprintf("%s\\%s", g_install_dir, MANIFEST_FILE)
+	manifest_path := fmt.tprintf("%s\\%s", g.install_dir, MANIFEST_FILE)
 
 	install: {
-		install_dir_w := win.utf8_to_wstring(g_install_dir, context.temp_allocator)
+		install_dir_w := win.utf8_to_wstring(g.install_dir, context.temp_allocator)
 		win.SHCreateDirectoryExW(nil, install_dir_w, nil)
 		install_dir_attributes := win.GetFileAttributesW(install_dir_w)
 
 		if install_dir_attributes == win.INVALID_FILE_ATTRIBUTES {
-			set_error("Could not create install folder %s.", g_install_dir)
+			set_error("Could not create install folder %s.", g.install_dir)
 			break install
 		}
 
@@ -2240,18 +2243,18 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 		odin_hash_algorithm := hash.Algorithm.SHA256
 		odin_hash_header := ""
 
-		if g_nightly {
-			odin_url = g_latest_nightly.url
-			odin_name = g_latest_nightly.name
-			odin_version = g_latest_nightly.version
-			odin_hash = g_latest_nightly.sha1
+		if g.nightly {
+			odin_url = g.latest_nightly.url
+			odin_name = g.latest_nightly.name
+			odin_version = g.latest_nightly.version
+			odin_hash = g.latest_nightly.sha1
 			odin_hash_algorithm = .Insecure_SHA1
-			odin_hash_header = g_latest_nightly.sha1_header
+			odin_hash_header = g.latest_nightly.sha1_header
 		} else {
-			odin_url = g_releases[g_release_index].url
-			odin_name = g_releases[g_release_index].name
-			odin_version = g_releases[g_release_index].tag
-			odin_hash = g_releases[g_release_index].sha256
+			odin_url = g.releases[g.release_index].url
+			odin_name = g.releases[g.release_index].name
+			odin_version = g.releases[g.release_index].tag
+			odin_hash = g.releases[g.release_index].sha256
 		}
 
 		if odin_url == "" {
@@ -2259,7 +2262,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			break install
 		}
 
-		g_installed_name = strings.clone(odin_version, context.allocator)
+		g.installed_name = strings.clone(odin_version, context.allocator)
 
 		odin_zip, odin_zip_result := download(
 			odin_url,
@@ -2300,7 +2303,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 		staging_sdk := fmt.tprintf("%s\\msvc", temp_dir)
 
-		if g_install_sdk {
+		if g.install_sdk {
 			set_step(.MSVC)
 			extracted_sdk := fmt.tprintf("%s\\sdk-extracted", temp_dir)
 			extracted_sdk_w := win.utf8_to_wstring(extracted_sdk, context.temp_allocator)
@@ -2671,14 +2674,14 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 					break install
 				}
 
-				intrinsics.atomic_store(&g_child_process, uintptr(process_info.hProcess))
+				intrinsics.atomic_store(&g.child_process, uintptr(process_info.hProcess))
 
-				if intrinsics.atomic_load(&g_cancel_state) == CANCEL_REQUESTED {
+				if intrinsics.atomic_load(&g.cancel_state) == CANCEL_REQUESTED {
 					win.TerminateProcess(process_info.hProcess, 1)
 				}
 
 				win.WaitForSingleObject(process_info.hProcess, win.INFINITE)
-				intrinsics.atomic_store(&g_child_process, 0)
+				intrinsics.atomic_store(&g.child_process, 0)
 				exit_code: win.DWORD
 				win.GetExitCodeProcess(process_info.hProcess, &exit_code)
 				win.CloseHandle(process_info.hThread)
@@ -2802,7 +2805,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 		set_step(.Finish)
 
 		_, committed := intrinsics.atomic_compare_exchange_strong(
-			&g_cancel_state,
+			&g.cancel_state,
 			CANCEL_NONE,
 			CANCEL_COMMITTED,
 		)
@@ -2811,7 +2814,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			break install
 		}
 
-		win.SendMessageW(g_hwnd, WM_APP_DISABLE_CANCEL, 0, 0)
+		win.SendMessageW(g.hwnd, WM_APP_DISABLE_CANCEL, 0, 0)
 
 		set_status("Removing files from the previous installation...")
 		set_marquee(false)
@@ -2824,12 +2827,12 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 			is_msvc := strings.has_prefix(line, "msvc\t")
 
-			if is_msvc && !g_install_sdk {
+			if is_msvc && !g.install_sdk {
 				append(&new_manifest_lines, line)
 				continue
 			}
 
-			path := fmt.tprintf("%s\\%s", g_install_dir, line[strings.index_byte(line, '\t') + 1:])
+			path := fmt.tprintf("%s\\%s", g.install_dir, line[strings.index_byte(line, '\t') + 1:])
 
 			if !win.DeleteFileW(win.utf8_to_wstring(path, context.temp_allocator)) {
 				err := win.GetLastError()
@@ -2849,7 +2852,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			for {
 				slash := strings.last_index_byte(parent, '\\')
 
-				if slash <= len(g_install_dir) {
+				if slash <= len(g.install_dir) {
 					break
 				}
 
@@ -2881,11 +2884,11 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 		}
 
 		moves := make([dynamic]Move, context.temp_allocator)
-		sdk_dir := fmt.tprintf("%s\\bin\\msvc", g_install_dir)
+		sdk_dir := fmt.tprintf("%s\\bin\\msvc", g.install_dir)
 
 		move_roots := [2]Move_Root{
-			{staging_odin, g_install_dir, "odin\t"},
-			{g_install_sdk ? staging_sdk : "", sdk_dir, "msvc\tbin\\msvc\\"},
+			{staging_odin, g.install_dir, "odin\t"},
+			{g.install_sdk ? staging_sdk : "", sdk_dir, "msvc\tbin\\msvc\\"},
 		}
 
 		for root in move_roots {
@@ -2986,11 +2989,11 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			break install
 		}
 
-		updater_path := fmt.tprintf("%s\\%s", g_install_dir, UPDATER_EXE)
+		updater_path := fmt.tprintf("%s\\%s", g.install_dir, UPDATER_EXE)
 
-		if !strings.equal_fold(updater_path, g_installer_exe_path) {
+		if !strings.equal_fold(updater_path, g.installer_exe_path) {
 			copied := win.CopyFileW(
-				win.utf8_to_wstring(g_installer_exe_path, context.temp_allocator),
+				win.utf8_to_wstring(g.installer_exe_path, context.temp_allocator),
 				win.utf8_to_wstring(updater_path, context.temp_allocator),
 				false,
 			)
@@ -3001,7 +3004,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			}
 		}
 
-		if g_add_path {
+		if g.add_path {
 			set_status("Updating the user PATH...")
 			path_buf: [32768]u16
 			path_size := win.DWORD(size_of(path_buf))
@@ -3026,12 +3029,12 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				)
 			}
 
-			if !is_dir_in_path(g_install_dir) {
-				new_path := g_install_dir
+			if !is_dir_in_path(g.install_dir) {
+				new_path := g.install_dir
 
 				if current_path != "" {
 					separator := strings.has_suffix(current_path, ";") ? "" : ";"
-					new_path = fmt.tprintf("%s%s%s", current_path, separator, g_install_dir)
+					new_path = fmt.tprintf("%s%s%s", current_path, separator, g.install_dir)
 				}
 
 				env_key: win.HKEY
@@ -3059,7 +3062,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 					break install
 				}
 
-				g_path_added = true
+				g.path_added = true
 
 				win.SendMessageTimeoutW(
 					win.HWND_BROADCAST,
@@ -3081,30 +3084,30 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	delete_tree(temp_dir)
 	set_marquee(false)
 
-	win.PostMessageW(g_hwnd, WM_APP_INSTALL_FINISHED, ok ? 1 : 0, 0)
+	win.PostMessageW(g.hwnd, WM_APP_INSTALL_FINISHED, ok ? 1 : 0, 0)
 	free_all(context.temp_allocator)
 	return 0
 }
 
 set_error :: proc(format: string, args: ..any) {
-	g_error = fmt.bprintf(g_error_buf[:], format, ..args)
+	g.error = fmt.bprintf(g.error_buf[:], format, ..args)
 }
 
 set_status :: proc(text: string) {
 	status_text := text
-	win.SendMessageW(g_hwnd, WM_APP_SET_PROGRESS_STATUS, 0, transmute(win.LPARAM)&status_text)
+	win.SendMessageW(g.hwnd, WM_APP_SET_PROGRESS_STATUS, 0, transmute(win.LPARAM)&status_text)
 }
 
 set_step :: proc(step: Install_Step) {
-	win.SendMessageW(g_hwnd, WM_APP_SET_STEP, uintptr(step), 0)
+	win.SendMessageW(g.hwnd, WM_APP_SET_STEP, uintptr(step), 0)
 }
 
 set_marquee :: proc(on: bool) {
-	win.SendMessageW(g_hwnd, WM_APP_SET_PROGRESS_MARQUEE, on ? 1 : 0, 0)
+	win.SendMessageW(g.hwnd, WM_APP_SET_PROGRESS_MARQUEE, on ? 1 : 0, 0)
 }
 
 set_progress :: proc(permille: int) {
-	win.SendMessageW(g_hwnd, WM_APP_SET_PROGRESS, uintptr(permille), 0)
+	win.SendMessageW(g.hwnd, WM_APP_SET_PROGRESS, uintptr(permille), 0)
 }
 
 download :: proc(
@@ -3136,7 +3139,7 @@ download :: proc(
 	host: [512]u16
 	copy(host[:511], ([^]u16)(uc.lpszHostName)[:uc.dwHostNameLength])
 
-	conn := win.WinHttpConnect(g_session, cstring16(&host[0]), uc.nPort, 0)
+	conn := win.WinHttpConnect(g.session, cstring16(&host[0]), uc.nPort, 0)
 
 	if conn == nil {
 		return nil, .Failed
@@ -3226,7 +3229,7 @@ download :: proc(
 	last_permille := -1
 
 	for {
-		if intrinsics.atomic_load(&g_cancel_state) == CANCEL_REQUESTED {
+		if intrinsics.atomic_load(&g.cancel_state) == CANCEL_REQUESTED {
 			delete(data)
 			return nil, .Failed
 		}
@@ -3320,7 +3323,7 @@ unzip :: proc(data: []u8, dest: string, prefix: string) -> bool {
 	entry_count := max(archive.info(&zip_archive).member_count, 1)
 
 	for entry, entry_index in archive.iterate(&it) {
-		if intrinsics.atomic_load(&g_cancel_state) == CANCEL_REQUESTED {
+		if intrinsics.atomic_load(&g.cancel_state) == CANCEL_REQUESTED {
 			return false
 		}
 
