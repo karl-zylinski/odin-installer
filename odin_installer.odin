@@ -1,14 +1,25 @@
-// A Windows Odin installer and updater implemented using Win32 API. Downloads MSVC CRT, WinSDK and
-// linker for you.
+/* A Windows Odin installer and updater implemented using Win32 API. Downloads MSVC CRT, WinSDK and
+linker for you.
+
+Features:
+
+- Pick which release to install, including nightly builds.
+- Can download the MSVC + WinSDK dependencies, making any kind of Visual Studio install redundant.
+- Copies itself into the installation folder, when run from there it acts as an updater.
+
+To create a release build, use this command:
+	
+	odin build . -o:speed -resource=odin_installer.rc -subsystem=windows
+*/
 
 #+vet explicit-allocators
 package odin_installer
 
 import "base:intrinsics"
 import "base:runtime"
-import "core:compress/deflate"
+import "core:archive"
+import _ "core:archive/zip"
 import "core:crypto/hash"
-import "core:encoding/endian"
 import "core:encoding/hex"
 import "core:encoding/json"
 import "core:fmt"
@@ -16,7 +27,6 @@ import "core:math"
 import "core:strconv"
 import "core:strings"
 import win "core:sys/windows"
-import "win_ex"
 
 WM_APP_INSTALL_FINISHED :: win.WM_APP + 1
 WM_APP_RELEASE_LIST_FETCHED :: win.WM_APP + 2
@@ -29,6 +39,8 @@ WM_APP_NEXT :: win.WM_APP + 8
 WM_APP_CANCEL :: win.WM_APP + 9
 WM_APP_REBUILD :: win.WM_APP + 10
 WM_APP_RELEASE_LIST_FAILED :: win.WM_APP + 11
+NM_CLICK :: ~u32(1)
+NM_RETURN :: ~u32(3)
 CANCEL_NONE :: 0
 CANCEL_REQUESTED :: 1
 CANCEL_COMMITTED :: 2
@@ -44,7 +56,6 @@ PROGRESS_ID :: 10
 LICENSE_URL :: "https://go.microsoft.com/fwlink/?LinkId=2327714"
 MANIFEST_FILE :: "odin-install-manifest"
 UPDATER_EXE :: "odin-updater.exe"
-RELEASE_TOOLTIP :: "Picking a release is disabled until the 2026-12 release comes out."
 
 CLIENT_WIDTH :: 520
 HEADER_HEIGHT :: 44
@@ -73,7 +84,7 @@ g_font: win.HFONT
 g_bold_font: win.HFONT
 g_marlett_font: win.HFONT
 g_italic_font: win.HFONT
-g_session: win.HANDLE
+g_session: win.HINTERNET
 g_cancel_state: int
 g_child_process: uintptr
 g_error: string
@@ -200,16 +211,16 @@ main :: proc() {
 		}
 	}
 
-	g_session = win_ex.WinHttpOpen(
+	g_session = win.WinHttpOpen(
 		"odin_installer/1.0",
-		win_ex.WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+		win.WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
 		nil,
 		nil,
 		0,
 	)
 
 	screen_dc := win.GetDC(nil)
-	g_system_dpi = win.UINT(win.GetDeviceCaps(screen_dc, win_ex.LOGPIXELSY))
+	g_system_dpi = win.UINT(win.GetDeviceCaps(screen_dc, win.LOGPIXELSY))
 	win.ReleaseDC(nil, screen_dc)
 	g_instance = win.HINSTANCE(win.GetModuleHandleW(nil))
 	icon_name := cstring16(win.MAKEINTRESOURCEW(1))
@@ -792,13 +803,13 @@ add_disabled_tooltip :: proc(page: win.HWND, control: win.HWND, text: string) {
 	win.ScreenToClient(page, &top_left)
 	win.ScreenToClient(page, &bottom_right)
 
-	info := win_ex.TOOLINFOW {
-		cbSize = size_of(win_ex.TOOLINFOW),
-		uFlags = win_ex.TTF_SUBCLASS,
+	info := win.TOOLINFOW {
+		cbSize = size_of(win.TOOLINFOW),
+		uFlags = win.TTF_SUBCLASS,
 		hwnd = page,
 		uId = win.UINT_PTR(uintptr(control)),
 		rect = win.RECT{top_left.x, top_left.y, bottom_right.x, bottom_right.y},
-		lpszText = page_temp_wstring(text),
+		lpszText = win.LPWSTR(rawptr(page_temp_wstring(text))),
 	}
 
 	win.SendMessageW(g_tooltip, win.TTM_ADDTOOLW, 0, transmute(win.LPARAM)&info)
@@ -987,11 +998,6 @@ show_installer_page :: proc() {
 
 		win.SendMessageW(combo, win.CB_SETCURSEL, uintptr(g_release_index), 0)
 		win.SendMessageW(g_nightly ? nightly : release, win.BM_SETCHECK, win.BST_CHECKED, 0)
-
-		if len(g_releases) == 0 {
-			add_disabled_tooltip(g_page, release, RELEASE_TOOLTIP)
-			add_disabled_tooltip(g_page, combo, RELEASE_TOOLTIP)
-		}
 	} else {
 		create_control(
 			g_page,
@@ -1153,7 +1159,7 @@ installer_page_proc :: proc "system" (
 				g_release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
 				g_nightly = false
 
-				win_ex.CheckRadioButton(
+				win.CheckRadioButton(
 					hwnd,
 					i32(Installer_Page_Control.Release),
 					i32(Installer_Page_Control.Nightly),
@@ -1181,7 +1187,7 @@ installer_page_proc :: proc "system" (
 			if code == win.EN_CHANGE {
 				dir_buf: [win.MAX_PATH]u16
 				dir_edit_id := i32(Installer_Page_Control.Dir_Edit)
-				win_ex.GetDlgItemTextW(hwnd, dir_edit_id, &dir_buf[0], win.MAX_PATH)
+				win.GetDlgItemTextW(hwnd, dir_edit_id, &dir_buf[0], win.MAX_PATH)
 				dir := win.wstring_to_utf8(g_install_dir_buf[:], cstring16(&dir_buf[0]))
 				g_install_dir = strings.trim_right(strings.trim_space(dir), "\\/")
 				g_already_in_path = is_dir_in_path(g_install_dir)
@@ -1191,21 +1197,21 @@ installer_page_proc :: proc "system" (
 			if code == win.BN_CLICKED {
 				display: [win.MAX_PATH]u16
 
-				bi := win_ex.BROWSEINFOW {
+				bi := win.BROWSEINFOW {
 					hwndOwner = g_hwnd,
 					pszDisplayName = &display[0],
 					lpszTitle = "Choose the folder to install Odin into:",
-					ulFlags = win_ex.BIF_RETURNONLYFSDIRS | win_ex.BIF_NEWDIALOGSTYLE,
+					ulFlags = win.BIF_RETURNONLYFSDIRS | win.BIF_NEWDIALOGSTYLE,
 				}
 
-				pidl := win_ex.SHBrowseForFolderW(&bi)
+				pidl := win.SHBrowseForFolderW(&bi)
 
 				if pidl != nil {
 					path: [win.MAX_PATH]u16
 
-					if win_ex.SHGetPathFromIDListW(pidl, &path[0]) {
+					if win.SHGetPathFromIDListW(pidl, &path[0]) {
 						dir_edit_id := i32(Installer_Page_Control.Dir_Edit)
-						win_ex.SetDlgItemTextW(hwnd, dir_edit_id, cstring16(&path[0]))
+						win.SetDlgItemTextW(hwnd, dir_edit_id, cstring16(&path[0]))
 					}
 
 					win.CoTaskMemFree(pidl)
@@ -1218,7 +1224,7 @@ installer_page_proc :: proc "system" (
 	case win.WM_NOTIFY:
 		nm := cast(^win.NMHDR)uintptr(lparam)
 
-		if nm.code == win_ex.NM_CLICK || nm.code == win_ex.NM_RETURN {
+		if nm.code == NM_CLICK || nm.code == NM_RETURN {
 			win.ShellExecuteW(g_hwnd, "open", LICENSE_URL, nil, nil, win.SW_SHOWNORMAL)
 		}
 
@@ -1435,11 +1441,6 @@ show_updater_page :: proc() {
 
 		win.SendMessageW(combo, win.CB_SETCURSEL, uintptr(g_release_index), 0)
 		win.SendMessageW(g_nightly ? nightly : release, win.BM_SETCHECK, win.BST_CHECKED, 0)
-
-		if len(g_releases) == 0 {
-			add_disabled_tooltip(g_page, release, RELEASE_TOOLTIP)
-			add_disabled_tooltip(g_page, combo, RELEASE_TOOLTIP)
-		}
 	} else {
 		create_control(
 			g_page,
@@ -1570,7 +1571,7 @@ updater_page_proc :: proc "system" (
 				g_release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
 				g_nightly = false
 
-				win_ex.CheckRadioButton(
+				win.CheckRadioButton(
 					hwnd,
 					i32(Updater_Page_Control.Release),
 					i32(Updater_Page_Control.Nightly),
@@ -1595,7 +1596,7 @@ updater_page_proc :: proc "system" (
 	case win.WM_NOTIFY:
 		nm := cast(^win.NMHDR)uintptr(lparam)
 
-		if nm.code == win_ex.NM_CLICK || nm.code == win_ex.NM_RETURN {
+		if nm.code == NM_CLICK || nm.code == NM_RETURN {
 			win.ShellExecuteW(g_hwnd, "open", LICENSE_URL, nil, nil, win.SW_SHOWNORMAL)
 		}
 
@@ -3045,7 +3046,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 					win.WM_SETTINGCHANGE,
 					0,
 					transmute(win.LPARAM)cstring16("Environment"),
-					win_ex.SMTO_ABORTIFHUNG,
+					win.SMTO_ABORTIFHUNG,
 					5000,
 					nil,
 				)
@@ -3101,51 +3102,51 @@ download :: proc(
 	escaped_url, _ := strings.replace_all(url, " ", "%20", context.temp_allocator)
 	wurl := win.utf8_to_wstring(escaped_url, context.temp_allocator)
 
-	uc := win_ex.URL_COMPONENTS {
-		dwStructSize = size_of(win_ex.URL_COMPONENTS),
+	uc := win.URL_COMPONENTS {
+		dwStructSize = size_of(win.URL_COMPONENTS),
 		dwHostNameLength = 1,
 		dwUrlPathLength = 1,
 		dwExtraInfoLength = 1,
 	}
 
-	if !win_ex.WinHttpCrackUrl(wurl, 0, 0, &uc) {
+	if !win.WinHttpCrackUrl(wurl, 0, 0, &uc) {
 		return nil, .Failed
 	}
 
 	host: [512]u16
-	copy(host[:511], uc.lpszHostName[:uc.dwHostNameLength])
+	copy(host[:511], ([^]u16)(uc.lpszHostName)[:uc.dwHostNameLength])
 
-	conn := win_ex.WinHttpConnect(g_session, cstring16(&host[0]), uc.nPort, 0)
+	conn := win.WinHttpConnect(g_session, cstring16(&host[0]), uc.nPort, 0)
 
 	if conn == nil {
 		return nil, .Failed
 	}
 
-	defer win_ex.WinHttpCloseHandle(conn)
+	defer win.WinHttpCloseHandle(conn)
 
-	req := win_ex.WinHttpOpenRequest(
+	req := win.WinHttpOpenRequest(
 		conn,
 		"GET",
-		cstring16(&uc.lpszUrlPath[0]),
+		cstring16(([^]u16)(uc.lpszUrlPath)),
 		nil,
 		nil,
 		nil,
-		uc.nScheme == win_ex.INTERNET_SCHEME_HTTPS ? win_ex.WINHTTP_FLAG_SECURE : 0,
+		uc.nScheme == win.INTERNET_SCHEME_HTTPS ? win.WINHTTP_FLAG_SECURE : 0,
 	)
 
 	if req == nil {
 		return nil, .Failed
 	}
 
-	defer win_ex.WinHttpCloseHandle(req)
+	defer win.WinHttpCloseHandle(req)
 
-	sent := win_ex.WinHttpSendRequest(req, nil, 0, nil, 0, 0, 0)
+	sent := win.WinHttpSendRequest(req, nil, 0, nil, 0, 0, 0)
 
 	if !sent {
 		return nil, .Failed
 	}
 
-	received := win_ex.WinHttpReceiveResponse(req, nil)
+	received := win.WinHttpReceiveResponse(req, nil)
 
 	if !received {
 		return nil, .Failed
@@ -3154,9 +3155,9 @@ download :: proc(
 	status: win.DWORD
 	status_size := win.DWORD(size_of(status))
 
-	win_ex.WinHttpQueryHeaders(
+	win.WinHttpQueryHeaders(
 		req,
-		win_ex.WINHTTP_QUERY_STATUS_CODE | win_ex.WINHTTP_QUERY_FLAG_NUMBER,
+		win.WINHTTP_QUERY_STATUS_CODE | win.WINHTTP_QUERY_FLAG_NUMBER,
 		nil,
 		&status,
 		&status_size,
@@ -3173,9 +3174,9 @@ download :: proc(
 		header_buf: [256]u16
 		header_size := win.DWORD(size_of(header_buf))
 
-		header_ok := win_ex.WinHttpQueryHeaders(
+		header_ok := win.WinHttpQueryHeaders(
 			req,
-			win_ex.WINHTTP_QUERY_CUSTOM,
+			win.WINHTTP_QUERY_CUSTOM,
 			win.utf8_to_wstring(hash_header, context.temp_allocator),
 			&header_buf[0],
 			&header_size,
@@ -3191,9 +3192,9 @@ download :: proc(
 	total: win.DWORD
 	total_size := win.DWORD(size_of(total))
 
-	win_ex.WinHttpQueryHeaders(
+	win.WinHttpQueryHeaders(
 		req,
-		win_ex.WINHTTP_QUERY_CONTENT_LENGTH | win_ex.WINHTTP_QUERY_FLAG_NUMBER,
+		win.WINHTTP_QUERY_CONTENT_LENGTH | win.WINHTTP_QUERY_FLAG_NUMBER,
 		nil,
 		&total,
 		&total_size,
@@ -3212,7 +3213,7 @@ download :: proc(
 
 		read: win.DWORD
 
-		if !win_ex.WinHttpReadData(req, &buf[0], len(buf), &read) {
+		if !win.WinHttpReadData(req, &buf[0], len(buf), &read) {
 			delete(data)
 			return nil, .Failed
 		}
@@ -3280,24 +3281,25 @@ write_file :: proc(path: string, data: []u8) -> bool {
 }
 
 unzip :: proc(data: []u8, dest: string, prefix: string) -> bool {
-	directory_end := -1
+	zip_archive, open_err := archive.open(data, allocator = context.allocator)
 
-	for i := len(data) - 22; i >= 0; i -= 1 {
-		if endian.unchecked_get_u32le(data[i:]) == 0x06054b50 {
-			directory_end = i
-			break
-		}
-	}
-
-	if directory_end < 0 {
+	if open_err != nil {
 		return false
 	}
 
-	entry_count := int(endian.unchecked_get_u16le(data[directory_end + 10:]))
-	offset := int(endian.unchecked_get_u32le(data[directory_end + 16:]))
-	last_parent := ""
+	defer archive.close(&zip_archive)
+	extractor, extractor_err := archive.extractor_create(dest, {overwrite = true}, context.allocator)
 
-	for entry_index in 0 ..< entry_count {
+	if extractor_err != nil {
+		return false
+	}
+
+	defer archive.extractor_destroy(&extractor)
+	it := archive.iterator_create(&zip_archive)
+	defer archive.iterator_destroy(&it)
+	entry_count := max(archive.info(&zip_archive).member_count, 1)
+
+	for entry, entry_index in archive.iterate(&it) {
 		if intrinsics.atomic_load(&g_cancel_state) == CANCEL_REQUESTED {
 			return false
 		}
@@ -3306,70 +3308,29 @@ unzip :: proc(data: []u8, dest: string, prefix: string) -> bool {
 			set_progress(entry_index * 1000 / entry_count)
 		}
 
-		if endian.unchecked_get_u32le(data[offset:]) != 0x02014b50 {
-			return false
-		}
-
-		method := endian.unchecked_get_u16le(data[offset + 10:])
-		packed_size := int(endian.unchecked_get_u32le(data[offset + 20:]))
-		size := int(endian.unchecked_get_u32le(data[offset + 24:]))
-		name_len := int(endian.unchecked_get_u16le(data[offset + 28:]))
-		extra_len := int(endian.unchecked_get_u16le(data[offset + 30:]))
-		comment_len := int(endian.unchecked_get_u16le(data[offset + 32:]))
-		local_offset := int(endian.unchecked_get_u32le(data[offset + 42:]))
-		name := string(data[offset + 46:][:name_len])
-		offset += 46 + name_len + extra_len + comment_len
-		slash := strings.index_byte(name, '/')
-		is_wanted_file := strings.has_prefix(name, prefix) && !strings.has_suffix(name, "/")
+		slash := strings.index_byte(entry.path, '/')
+		is_wanted_file := entry.type == .Regular && strings.has_prefix(entry.path, prefix)
 
 		if !is_wanted_file || slash < 0 {
 			continue
 		}
 
-		rel, _ := strings.replace_all(name[slash + 1:], "/", "\\", context.temp_allocator)
+		extract_err := archive.extract_current_to_dir(
+			&extractor,
+			&it,
+			entry,
+			entry.path[slash + 1:],
+		)
 
-		if strings.contains(rel, "..") {
+		if extract_err != nil {
 			return false
 		}
+	}
 
-		local_name_len := int(endian.unchecked_get_u16le(data[local_offset + 26:]))
-		local_extra_len := int(endian.unchecked_get_u16le(data[local_offset + 28:]))
-		packed_start := local_offset + 30 + local_name_len + local_extra_len
-		packed := data[packed_start:][:packed_size]
-		path := fmt.tprintf("%s\\%s", dest, rel)
-		parent := path[:strings.last_index_byte(path, '\\')]
+	_, iterate_err := archive.iterator_error(&it)
 
-		if parent != last_parent {
-			parent_w := win.utf8_to_wstring(parent, context.temp_allocator)
-			win.SHCreateDirectoryExW(nil, parent_w, nil)
-			last_parent = parent
-		}
-
-		written := false
-
-		if method == 0 {
-			written = write_file(path, packed)
-		} else if method == 8 {
-			unpacked := make([dynamic]u8, context.allocator)
-
-			inflate_err := deflate.inflate_raw_from_bytes(
-				&unpacked,
-				packed,
-				size,
-				allocator = context.allocator,
-			)
-
-			if inflate_err != nil {
-				return false
-			}
-
-			written = write_file(path, unpacked[:])
-			delete(unpacked)
-		}
-
-		if !written {
-			return false
-		}
+	if iterate_err != nil {
+		return false
 	}
 
 	set_progress(1000)
@@ -3378,6 +3339,81 @@ unzip :: proc(data: []u8, dest: string, prefix: string) -> bool {
 
 // Based on Jon Blow's "microsoft_craziness.h"
 system_has_visual_studio_and_windows_sdk :: proc() -> bool {
+	ISetupInstance :: struct #raw_union {
+		#subtype iunknown: win.IUnknown,
+		using vtable: ^ISetupInstance_VTable,
+	}
+
+	ISetupInstance_VTable :: struct {
+		using iunknown_vtable: win.IUnknown_VTable,
+		GetInstanceId: proc "system" (this: ^ISetupInstance, id: ^win.LPWSTR) -> win.HRESULT,
+		GetInstallDate: proc "system" (this: ^ISetupInstance, date: ^win.FILETIME) -> win.HRESULT,
+		GetInstallationName: proc "system" (this: ^ISetupInstance, name: ^win.LPWSTR) -> win.HRESULT,
+		GetInstallationPath: proc "system" (this: ^ISetupInstance, path: ^win.LPWSTR) -> win.HRESULT,
+		GetInstallationVersion: proc "system" (
+			this: ^ISetupInstance,
+			version: ^win.LPWSTR,
+		) -> win.HRESULT,
+		GetDisplayName: proc "system" (
+			this: ^ISetupInstance,
+			lcid: win.LCID,
+			name: ^win.LPWSTR,
+		) -> win.HRESULT,
+		GetDescription: proc "system" (
+			this: ^ISetupInstance,
+			lcid: win.LCID,
+			description: ^win.LPWSTR,
+		) -> win.HRESULT,
+		ResolvePath: proc "system" (
+			this: ^ISetupInstance,
+			relative_path: win.LPCWSTR,
+			absolute_path: ^win.LPWSTR,
+		) -> win.HRESULT,
+	}
+
+	IEnumSetupInstances :: struct #raw_union {
+		#subtype iunknown: win.IUnknown,
+		using vtable: ^IEnumSetupInstances_VTable,
+	}
+
+	IEnumSetupInstances_VTable :: struct {
+		using iunknown_vtable: win.IUnknown_VTable,
+		Next: proc "system" (
+			this: ^IEnumSetupInstances,
+			count: win.ULONG,
+			instances: ^^ISetupInstance,
+			fetched: ^win.ULONG,
+		) -> win.HRESULT,
+		Skip: proc "system" (this: ^IEnumSetupInstances, count: win.ULONG) -> win.HRESULT,
+		Reset: proc "system" (this: ^IEnumSetupInstances) -> win.HRESULT,
+		Clone: proc "system" (
+			this: ^IEnumSetupInstances,
+			clone: ^^IEnumSetupInstances,
+		) -> win.HRESULT,
+	}
+
+	ISetupConfiguration :: struct #raw_union {
+		#subtype iunknown: win.IUnknown,
+		using vtable: ^ISetupConfiguration_VTable,
+	}
+
+	ISetupConfiguration_VTable :: struct {
+		using iunknown_vtable: win.IUnknown_VTable,
+		EnumInstances: proc "system" (
+			this: ^ISetupConfiguration,
+			instances: ^^IEnumSetupInstances,
+		) -> win.HRESULT,
+		GetInstanceForCurrentProcess: proc "system" (
+			this: ^ISetupConfiguration,
+			instance: ^^ISetupInstance,
+		) -> win.HRESULT,
+		GetInstanceForPath: proc "system" (
+			this: ^ISetupConfiguration,
+			path: win.LPCWSTR,
+			instance: ^^ISetupInstance,
+		) -> win.HRESULT,
+	}
+
 	has_version_dir :: proc(dir_name: string) -> bool {
 		wildcard_name := strings.concatenate({dir_name, "*"}, context.temp_allocator)
 		find_data: win.WIN32_FIND_DATAW
@@ -3500,7 +3536,7 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 		{0xA3, 0x2C, 0x71, 0xDB, 0xBB, 0x9F, 0xA3, 0x6D},
 	}
 
-	config: ^win_ex.ISetupConfiguration
+	config: ^ISetupConfiguration
 
 	create_result := win.CoCreateInstance(
 		&setup_configuration_clsid,
@@ -3512,7 +3548,7 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 
 	if create_result == 0 {
 		defer config->Release()
-		instances: ^win_ex.IEnumSetupInstances
+		instances: ^IEnumSetupInstances
 		enum_result := config->EnumInstances(&instances)
 
 		if enum_result != 0 || instances == nil {
@@ -3523,7 +3559,7 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 
 		for {
 			found: win.ULONG
-			instance: ^win_ex.ISetupInstance
+			instance: ^ISetupInstance
 			next_result := instances->Next(1, &instance, &found)
 
 			if next_result != 0 {
@@ -3540,7 +3576,7 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 
 			install_path_c := cstring16(install_path_w)
 			install_path, _ := win.wstring_to_utf8(install_path_c, -1, context.temp_allocator)
-			win_ex.SysFreeString(install_path_w)
+			win.SysFreeString(install_path_w)
 			TOOLS_FILE_SUFFIX :: "\\VC\\Auxiliary\\Build\\Microsoft.VCToolsVersion.default.txt"
 			tools_parts := []string{install_path, TOOLS_FILE_SUFFIX}
 			tools_filename := strings.concatenate(tools_parts, context.temp_allocator)
