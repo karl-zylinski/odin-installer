@@ -48,9 +48,9 @@ CANCEL_COMMITTED :: 2
 SPINNER_TIMER :: 1
 SPINNER_X :: 32
 SPINNER_SIZE :: 18
-PANEL_X :: 32
+CONTENT_X :: 32
 PANEL_Y :: 18
-PANEL_WIDTH :: 456
+CONTENT_WIDTH :: 456
 CHECK_ROW_HEIGHT :: 22
 PROGRESS_ID :: 10
 
@@ -944,7 +944,7 @@ create_license_row :: proc(y: i32) -> win.HWND {
 
 	link_x := scale(50) + check_size.cx + space_size.cx
 	link_y := scale(y) + (check_height - text_metrics.tmHeight) / 2
-	link_width := scale(488) - link_x
+	link_width := scale(CONTENT_X + CONTENT_WIDTH) - link_x
 	link_height := text_metrics.tmHeight
 	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
 	return license_check
@@ -987,15 +987,15 @@ show_installer_screen :: proc() {
 		"STATIC",
 		"Which version do you want to install?",
 		0,
-		32,
+		CONTENT_X,
 		y,
-		456,
+		CONTENT_WIDTH,
 		20,
 	)
 	y += 23
 	create_version_picker(y)
 	y += 57
-	create_control(g.screen, 0, "STATIC", "Install Odin to:", 0, 32, y, 456, 20)
+	create_control(g.screen, 0, "STATIC", "Install Odin to:", 0, CONTENT_X, y, CONTENT_WIDTH, 20)
 	edit_style := win.WS_TABSTOP | win.WS_BORDER | win.ES_AUTOHSCROLL
 
 	create_control(
@@ -1004,7 +1004,7 @@ show_installer_screen :: proc() {
 		"EDIT",
 		g.install_dir,
 		edit_style,
-		32,
+		CONTENT_X,
 		y + 20,
 		370,
 		23,
@@ -1032,9 +1032,9 @@ show_installer_screen :: proc() {
 		"BUTTON",
 		path_text,
 		check_style,
-		32,
+		CONTENT_X,
 		y,
-		456,
+		CONTENT_WIDTH,
 		20,
 	)
 
@@ -1058,7 +1058,7 @@ show_installer_screen :: proc() {
 		uFlags = win.TTF_SUBCLASS,
 		hwnd = g.screen,
 		uId = win.UINT_PTR(uintptr(path_check)),
-		rect = {scale(32), scale(y), scale(32) + scale(456), scale(y) + scale(20)},
+		rect = {scale(CONTENT_X), scale(y), scale(CONTENT_X + CONTENT_WIDTH), scale(y + 20)},
 		lpszText = win.LPWSTR(rawptr(screen_temp_wstring("Already in PATH."))),
 	}
 
@@ -1072,9 +1072,9 @@ show_installer_screen :: proc() {
 		"BUTTON",
 		"Download the Windows &SDK and MSVC runtime libraries",
 		check_style,
-		32,
+		CONTENT_X,
 		y,
-		456,
+		CONTENT_WIDTH,
 		20,
 	)
 
@@ -1197,7 +1197,7 @@ installer_screen_proc :: proc "system" (
 		win.SetBkMode(hdc, .TRANSPARENT)
 		win.SetTextColor(hdc, win.GetSysColor(win.COLOR_BTNTEXT))
 		note_left := scale(50)
-		note_right := scale(488)
+		note_right := scale(CONTENT_X + CONTENT_WIDTH)
 		note_top := scale(g.sdk_note_y)
 		note_line_height := scale(16)
 
@@ -1334,9 +1334,9 @@ show_updater_screen :: proc() {
 		"STATIC",
 		screen_tprintf("Current version: %s", g.current_version),
 		win.SS_ENDELLIPSIS,
-		32,
+		CONTENT_X,
 		y,
-		456,
+		CONTENT_WIDTH,
 		20,
 	)
 
@@ -1347,9 +1347,9 @@ show_updater_screen :: proc() {
 		"STATIC",
 		"Which version do you want to switch to?",
 		0,
-		32,
+		CONTENT_X,
 		y,
-		456,
+		CONTENT_WIDTH,
 		20,
 	)
 	y += 23
@@ -1363,9 +1363,9 @@ show_updater_screen :: proc() {
 		"BUTTON",
 		"Reinstall the Windows &SDK and MSVC runtime libraries",
 		check_style,
-		32,
+		CONTENT_X,
 		y,
-		456,
+		CONTENT_WIDTH,
 		20,
 	)
 
@@ -1381,9 +1381,9 @@ show_updater_screen :: proc() {
 		"STATIC",
 		"Note: All files from the previous Odin version will be replaced.",
 		0,
-		32,
+		CONTENT_X,
 		y + UPDATER_NOTE_GAP,
-		456,
+		CONTENT_WIDTH,
 		20,
 		g.italic_font,
 	)
@@ -1529,9 +1529,9 @@ show_progress_screen :: proc() {
 		"msctls_progress32",
 		"",
 		0,
-		32,
+		CONTENT_X,
 		bar_y,
-		456,
+		CONTENT_WIDTH,
 		20,
 	)
 
@@ -1570,9 +1570,9 @@ progress_screen_proc :: proc "system" (
 
 	case WM_APP_SET_PROGRESS_STATUS, WM_APP_SET_STEP:
 		panel_rect := win.RECT {
-			scale(PANEL_X),
+			scale(CONTENT_X),
 			scale(PANEL_Y),
-			scale(PANEL_X + PANEL_WIDTH),
+			scale(CONTENT_X + CONTENT_WIDTH),
 			scale(progress_status_y() + 20),
 		}
 
@@ -1623,7 +1623,7 @@ progress_status_y :: proc() -> i32 {
 
 paint_progress_panel :: proc(hdc: win.HDC) {
 	status_y := progress_status_y()
-	panel_width := scale(PANEL_WIDTH)
+	panel_width := scale(CONTENT_WIDTH)
 	panel_height := scale(status_y + 20 - PANEL_Y)
 	mem_dc := win.CreateCompatibleDC(hdc)
 	mem_bitmap := win.CreateCompatibleBitmap(hdc, panel_width, panel_height)
@@ -1650,7 +1650,7 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 
 		label_color: i32 = step > g.current_step ? win.COLOR_GRAYTEXT : win.COLOR_BTNTEXT
 		label_font := step == g.current_step ? g.bold_font : g.font
-		label_rect := win.RECT{icon_width + scale(4), y, scale(PANEL_WIDTH), y + row_height}
+		label_rect := win.RECT{icon_width + scale(4), y, scale(CONTENT_WIDTH), y + row_height}
 		label_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00008000 | 0x00000800)
 		win.SelectObject(dc, win.HGDIOBJ(label_font))
 		win.SetTextColor(dc, win.GetSysColor(label_color))
@@ -1683,7 +1683,7 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 
 	win.BitBlt(
 		hdc,
-		scale(PANEL_X),
+		scale(CONTENT_X),
 		scale(PANEL_Y),
 		panel_width,
 		panel_height,
@@ -1734,7 +1734,7 @@ show_installer_finished_screen :: proc(ok: bool, cancelled: bool) {
 
 	if ok {
 		updater_note := screen_tprintf("To update Odin, run %s\\%s", g.install_dir, UPDATER_EXE)
-		note_height := text_height(updater_note, g.italic_font, 456)
+		note_height := text_height(updater_note, g.italic_font, CONTENT_WIDTH)
 		note_y := g.client_height - 50 - BODY_Y - 10 - note_height
 
 		create_control(
@@ -1743,15 +1743,26 @@ show_installer_finished_screen :: proc(ok: bool, cancelled: bool) {
 			"STATIC",
 			updater_note,
 			win.SS_EDITCONTROL,
-			32,
+			CONTENT_X,
 			note_y,
-			456,
+			CONTENT_WIDTH,
 			note_height,
 			g.italic_font,
 		)
 	} else {
 		error_height := g.client_height - 122
-		create_control(g.screen, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
+
+		create_control(
+			g.screen,
+			0,
+			"STATIC",
+			text,
+			win.SS_EDITCONTROL,
+			CONTENT_X,
+			18,
+			CONTENT_WIDTH,
+			error_height,
+		)
 	}
 
 	set_frame_state(title = title, next_text = "&Finish", next_enabled = true)
@@ -1807,7 +1818,18 @@ show_updater_finished_screen :: proc(ok: bool, cancelled: bool) {
 
 	if !ok {
 		error_height := g.client_height - 122
-		create_control(g.screen, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
+
+		create_control(
+			g.screen,
+			0,
+			"STATIC",
+			text,
+			win.SS_EDITCONTROL,
+			CONTENT_X,
+			18,
+			CONTENT_WIDTH,
+			error_height,
+		)
 	}
 
 	set_frame_state(title = title, next_text = "&Finish", next_enabled = true)
@@ -1905,14 +1927,14 @@ paint_text_parts :: proc(
 
 paint_finished_items :: proc(hdc: win.HDC) {
 	paint_item :: proc(hdc: win.HDC, y: ^i32, parts: []string) {
-		icon_rect := win.RECT{scale(32), y^, scale(52), y^ + scale(20)}
+		icon_rect := win.RECT{scale(CONTENT_X), y^, scale(CONTENT_X + 20), y^ + scale(20)}
 		icon_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00000001)
 		win.SelectObject(hdc, win.HGDIOBJ(g.marlett_font))
 		win.SetTextColor(hdc, win.RGB(0, 140, 0))
 		win.DrawTextW(hdc, "a", 1, &icon_rect, icon_format)
 		win.SetTextColor(hdc, win.GetSysColor(win.COLOR_BTNTEXT))
 		left := scale(58)
-		right := scale(488)
+		right := scale(CONTENT_X + CONTENT_WIDTH)
 		line_y := paint_text_parts(hdc, parts, left, right, y^ + scale(2), scale(18))
 		y^ = line_y + scale(26)
 	}
