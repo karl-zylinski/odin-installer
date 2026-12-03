@@ -67,8 +67,7 @@ INSTALLER_SPINNER_Y :: 36
 @rodata SCREEN_CLASS_NAMES := [Screen]win.LPCWSTR {
 	.Installer = "OdinInstallerScreen",
 	.Updater = "OdinUpdaterScreen",
-	.Installer_Progress = "OdinInstallerProgressScreen",
-	.Updater_Progress = "OdinUpdaterProgressScreen",
+	.Progress = "OdinProgressScreen",
 	.Installer_Finished = "OdinInstallerFinishedScreen",
 	.Updater_Finished = "OdinUpdaterFinishedScreen",
 }
@@ -236,8 +235,7 @@ main :: proc() {
 	screen_procs := [Screen]win.WNDPROC {
 		.Installer = installer_screen_proc,
 		.Updater = updater_screen_proc,
-		.Installer_Progress = installer_progress_screen_proc,
-		.Updater_Progress = updater_progress_screen_proc,
+		.Progress = progress_screen_proc,
 		.Installer_Finished = installer_finished_screen_proc,
 		.Updater_Finished = updater_finished_screen_proc,
 	}
@@ -1280,7 +1278,7 @@ installer_screen_proc :: proc "system" (
 		}
 
 		start_install_worker()
-		show_installer_progress_screen()
+		show_progress_screen()
 		return 0
 
 	case WM_APP_CANCEL:
@@ -1595,7 +1593,7 @@ updater_screen_proc :: proc "system" (
 
 	case WM_APP_NEXT:
 		start_install_worker()
-		show_updater_progress_screen()
+		show_progress_screen()
 		return 0
 
 	case WM_APP_CANCEL:
@@ -1637,8 +1635,8 @@ cancel_install_worker :: proc() -> bool {
 	return cancelled
 }
 
-show_installer_progress_screen :: proc() {
-	create_new_screen(.Installer_Progress)
+show_progress_screen :: proc() {
+	create_new_screen(.Progress)
 	bar_y := progress_status_y() + 26
 
 	progress_bar := create_control(
@@ -1656,94 +1654,21 @@ show_installer_progress_screen :: proc() {
 	win.SendMessageW(progress_bar, win.PBM_SETRANGE32, 0, 1000)
 	apply_progress(progress_bar)
 	cancel_allowed := intrinsics.atomic_load(&g.cancel_state) != CANCEL_COMMITTED
+	title := "Please wait while Odin is being installed."
 
-	set_frame_state(
-		title = "Please wait while Odin is being installed.",
-		next_text = "&Next >",
-		cancel_enabled = cancel_allowed,
-		cancel_visible = true,
-	)
-}
-
-installer_progress_screen_proc :: proc "system" (
-	hwnd: win.HWND,
-	msg: win.UINT,
-	wparam: win.WPARAM,
-	lparam: win.LPARAM,
-) -> win.LRESULT {
-	context = g.ctx
-
-	switch msg {
-	case win.WM_PAINT:
-		ps: win.PAINTSTRUCT
-		hdc := win.BeginPaint(hwnd, &ps)
-		paint_progress_panel(hdc)
-		win.EndPaint(hwnd, &ps)
-		return 0
-
-	case WM_APP_SET_PROGRESS_STATUS, WM_APP_SET_STEP:
-		panel_rect := win.RECT {
-			scale(PANEL_X),
-			scale(PANEL_Y),
-			scale(PANEL_X + PANEL_WIDTH),
-			scale(progress_status_y() + 20),
-		}
-
-		win.InvalidateRect(hwnd, &panel_rect, false)
-		return 0
-
-	case WM_APP_SET_PROGRESS, WM_APP_SET_PROGRESS_MARQUEE:
-		apply_progress(win.GetDlgItem(hwnd, PROGRESS_ID))
-		return 0
-
-	case WM_APP_INSTALL_FINISHED:
-		show_installer_finished_screen(wparam == 1, false)
-		return 0
-
-	case WM_APP_CANCEL:
-		if cancel_install_worker() {
-			show_installer_finished_screen(false, true)
-		}
-
-		return 0
-
-	case WM_APP_REBUILD:
-		show_installer_progress_screen()
-		return 0
+	if g.is_updater {
+		title = "Please wait while Odin is being updated."
 	}
 
-	return win.DefWindowProcW(hwnd, msg, wparam, lparam)
-}
-
-show_updater_progress_screen :: proc() {
-	create_new_screen(.Updater_Progress)
-	bar_y := progress_status_y() + 26
-
-	progress_bar := create_control(
-		g.screen,
-		PROGRESS_ID,
-		"msctls_progress32",
-		"",
-		0,
-		32,
-		bar_y,
-		456,
-		20,
-	)
-
-	win.SendMessageW(progress_bar, win.PBM_SETRANGE32, 0, 1000)
-	apply_progress(progress_bar)
-	cancel_allowed := intrinsics.atomic_load(&g.cancel_state) != CANCEL_COMMITTED
-
 	set_frame_state(
-		title = "Please wait while Odin is being updated.",
+		title = title,
 		next_text = "&Next >",
 		cancel_enabled = cancel_allowed,
 		cancel_visible = true,
 	)
 }
 
-updater_progress_screen_proc :: proc "system" (
+progress_screen_proc :: proc "system" (
 	hwnd: win.HWND,
 	msg: win.UINT,
 	wparam: win.WPARAM,
@@ -1775,18 +1700,29 @@ updater_progress_screen_proc :: proc "system" (
 		return 0
 
 	case WM_APP_INSTALL_FINISHED:
-		show_updater_finished_screen(wparam == 1, false)
+		ok := wparam == 1
+
+		if g.is_updater {
+			show_updater_finished_screen(ok, false)
+		} else {
+			show_installer_finished_screen(ok, false)
+		}
+
 		return 0
 
 	case WM_APP_CANCEL:
 		if cancel_install_worker() {
-			show_updater_finished_screen(false, true)
+			if g.is_updater {
+				show_updater_finished_screen(false, true)
+			} else {
+				show_installer_finished_screen(false, true)
+			}
 		}
 
 		return 0
 
 	case WM_APP_REBUILD:
-		show_updater_progress_screen()
+		show_progress_screen()
 		return 0
 	}
 
@@ -3487,8 +3423,7 @@ is_dir_in_path :: proc(dir: string) -> bool {
 Screen :: enum {
 	Installer,
 	Updater,
-	Installer_Progress,
-	Updater_Progress,
+	Progress,
 	Installer_Finished,
 	Updater_Finished,
 }
