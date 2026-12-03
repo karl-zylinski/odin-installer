@@ -819,56 +819,13 @@ paint_spinner :: proc(hdc: win.HDC, spinner_y: i32) {
 	}
 }
 
-refresh_installer_screen :: proc(screen: win.HWND) -> bool {
-	release := win.GetDlgItem(screen, i32(Installer_Screen_Control.Release))
-	release_list := win.GetDlgItem(screen, i32(Installer_Screen_Control.Release_List))
-	nightly_text := win.GetDlgItem(screen, i32(Installer_Screen_Control.Nightly_Text))
-	path_check := win.GetDlgItem(screen, i32(Installer_Screen_Control.Path_Check))
-	license_check := win.GetDlgItem(screen, i32(Installer_Screen_Control.License_Check))
-	has_releases := len(g.releases) > 0
-	release_list_enabled := has_releases && !g.nightly
-	add_path := g.add_path && !g.already_in_path
-	win.EnableWindow(release, win.BOOL(has_releases))
-	win.EnableWindow(release_list, win.BOOL(release_list_enabled))
-	win.EnableWindow(nightly_text, win.BOOL(g.nightly))
-	win.EnableWindow(path_check, win.BOOL(!g.already_in_path))
-	set_checked(path_check, add_path)
-	win.EnableWindow(license_check, win.BOOL(g.install_sdk))
-	can_continue := true
-
-	if !g.releases_fetched {
-		can_continue = false
-	}
-
-	if g.install_sdk && !g.license_accepted {
-		can_continue = false
-	}
-
-	return can_continue
-}
-
-show_installer_screen :: proc() {
-	create_new_screen(.Installer)
-	y: i32 = 12
-	create_control(
-		g.screen,
-		0,
-		"STATIC",
-		"Which version do you want to install?",
-		0,
-		32,
-		y,
-		456,
-		20,
-	)
-	y += 23
-
+create_version_picker :: proc(y: i32) {
 	if g.releases_fetched {
 		radio_style := win.WS_TABSTOP | win.WS_GROUP | win.BS_AUTORADIOBUTTON
 
 		release := create_control(
 			g.screen,
-			i32(Installer_Screen_Control.Release),
+			i32(Options_Control.Release),
 			"BUTTON",
 			"&Release:",
 			radio_style,
@@ -880,7 +837,7 @@ show_installer_screen :: proc() {
 
 		nightly := create_control(
 			g.screen,
-			i32(Installer_Screen_Control.Nightly),
+			i32(Options_Control.Nightly),
 			"BUTTON",
 			"Latest ni&ghtly build:",
 			win.BS_AUTORADIOBUTTON,
@@ -894,7 +851,7 @@ show_installer_screen :: proc() {
 
 		combo := create_control(
 			g.screen,
-			i32(Installer_Screen_Control.Release_List),
+			i32(Options_Control.Release_List),
 			"COMBOBOX",
 			"",
 			combo_style,
@@ -906,7 +863,7 @@ show_installer_screen :: proc() {
 
 		create_control(
 			g.screen,
-			i32(Installer_Screen_Control.Nightly_Text),
+			i32(Options_Control.Nightly_Text),
 			"STATIC",
 			g.latest_nightly.version,
 			win.SS_CENTERIMAGE,
@@ -944,14 +901,106 @@ show_installer_screen :: proc() {
 
 		win.SetTimer(g.screen, SPINNER_TIMER, 100, nil)
 	}
+}
 
+create_license_row :: proc(y: i32) -> win.HWND {
+	check_style := win.WS_TABSTOP | win.BS_AUTOCHECKBOX
+
+	license_check := create_control(
+		g.screen,
+		i32(Options_Control.License_Check),
+		"BUTTON",
+		"I &accept the",
+		check_style,
+		50,
+		y,
+		456,
+		20,
+	)
+
+	check_size: win.SIZE
+	win.SendMessageW(license_check, win.BCM_GETIDEALSIZE, 0, transmute(win.LPARAM)&check_size)
+	check_height := scale(20)
+	win.SetWindowPos(license_check, nil, 0, 0, check_size.cx, check_height, win.SWP_NOMOVE)
+	hdc := win.GetDC(g.screen)
+	win.SelectObject(hdc, win.HGDIOBJ(g.font))
+	text_metrics: win.TEXTMETRICW
+	win.GetTextMetricsW(hdc, &text_metrics)
+	space_size: win.SIZE
+	win.GetTextExtentPoint32W(hdc, win.L(" "), 1, &space_size)
+	win.ReleaseDC(g.screen, hdc)
+
+	license_link := create_control(
+		g.screen,
+		i32(Options_Control.License_Link),
+		"SysLink",
+		"<a>Microsoft Visual Studio Build Tools license terms</a>",
+		win.WS_TABSTOP,
+		0,
+		0,
+		0,
+		0,
+	)
+
+	link_x := scale(50) + check_size.cx + space_size.cx
+	link_y := scale(y) + (check_height - text_metrics.tmHeight) / 2
+	link_width := scale(488) - link_x
+	link_height := text_metrics.tmHeight
+	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
+	return license_check
+}
+
+refresh_installer_screen :: proc(screen: win.HWND) -> bool {
+	release := win.GetDlgItem(screen, i32(Options_Control.Release))
+	release_list := win.GetDlgItem(screen, i32(Options_Control.Release_List))
+	nightly_text := win.GetDlgItem(screen, i32(Options_Control.Nightly_Text))
+	path_check := win.GetDlgItem(screen, i32(Options_Control.Path_Check))
+	license_check := win.GetDlgItem(screen, i32(Options_Control.License_Check))
+	has_releases := len(g.releases) > 0
+	release_list_enabled := has_releases && !g.nightly
+	add_path := g.add_path && !g.already_in_path
+	win.EnableWindow(release, win.BOOL(has_releases))
+	win.EnableWindow(release_list, win.BOOL(release_list_enabled))
+	win.EnableWindow(nightly_text, win.BOOL(g.nightly))
+	win.EnableWindow(path_check, win.BOOL(!g.already_in_path))
+	set_checked(path_check, add_path)
+	win.EnableWindow(license_check, win.BOOL(g.install_sdk))
+	can_continue := true
+
+	if !g.releases_fetched {
+		can_continue = false
+	}
+
+	if g.install_sdk && !g.license_accepted {
+		can_continue = false
+	}
+
+	return can_continue
+}
+
+show_installer_screen :: proc() {
+	create_new_screen(.Installer)
+	y: i32 = 12
+	create_control(
+		g.screen,
+		0,
+		"STATIC",
+		"Which version do you want to install?",
+		0,
+		32,
+		y,
+		456,
+		20,
+	)
+	y += 23
+	create_version_picker(y)
 	y += 57
 	create_control(g.screen, 0, "STATIC", "Install Odin to:", 0, 32, y, 456, 20)
 	edit_style := win.WS_TABSTOP | win.WS_BORDER | win.ES_AUTOHSCROLL
 
 	create_control(
 		g.screen,
-		i32(Installer_Screen_Control.Dir_Edit),
+		i32(Options_Control.Dir_Edit),
 		"EDIT",
 		g.install_dir,
 		edit_style,
@@ -963,7 +1012,7 @@ show_installer_screen :: proc() {
 
 	create_control(
 		g.screen,
-		i32(Installer_Screen_Control.Browse),
+		i32(Options_Control.Browse),
 		"BUTTON",
 		"B&rowse...",
 		win.WS_TABSTOP,
@@ -979,7 +1028,7 @@ show_installer_screen :: proc() {
 
 	path_check := create_control(
 		g.screen,
-		i32(Installer_Screen_Control.Path_Check),
+		i32(Options_Control.Path_Check),
 		"BUTTON",
 		path_text,
 		check_style,
@@ -1019,7 +1068,7 @@ show_installer_screen :: proc() {
 
 	sdk_check := create_control(
 		g.screen,
-		i32(Installer_Screen_Control.SDK_Check),
+		i32(Options_Control.SDK_Check),
 		"BUTTON",
 		"Download the Windows &SDK and MSVC runtime libraries",
 		check_style,
@@ -1031,50 +1080,8 @@ show_installer_screen :: proc() {
 
 	g.sdk_note_y = y + 22
 	y += 60
-	license_check := create_control(
-		g.screen,
-		i32(Installer_Screen_Control.License_Check),
-		"BUTTON",
-		"I &accept the",
-		check_style,
-		50,
-		y,
-		456,
-		20,
-	)
-
-	check_size: win.SIZE
-	win.SendMessageW(license_check, win.BCM_GETIDEALSIZE, 0, transmute(win.LPARAM)&check_size)
-	check_height := scale(20)
-	win.SetWindowPos(license_check, nil, 0, 0, check_size.cx, check_height, win.SWP_NOMOVE)
-	hdc := win.GetDC(g.screen)
-	win.SelectObject(hdc, win.HGDIOBJ(g.font))
-	text_metrics: win.TEXTMETRICW
-	win.GetTextMetricsW(hdc, &text_metrics)
-	space_size: win.SIZE
-	win.GetTextExtentPoint32W(hdc, win.L(" "), 1, &space_size)
-	win.ReleaseDC(g.screen, hdc)
-
-	license_link := create_control(
-		g.screen,
-		i32(Installer_Screen_Control.License_Link),
-		"SysLink",
-		"<a>Microsoft Visual Studio Build Tools license terms</a>",
-		win.WS_TABSTOP,
-		0,
-		0,
-		0,
-		0,
-	)
-
-	link_x := scale(50) + check_size.cx + space_size.cx
-	link_y := scale(y) + (check_height - text_metrics.tmHeight) / 2
-	link_width := scale(488) - link_x
-	link_height := text_metrics.tmHeight
-	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
-
+	license_check := create_license_row(y)
 	g.already_in_path = is_dir_in_path(g.install_dir)
-
 	set_checked(sdk_check, g.install_sdk)
 	set_checked(license_check, g.license_accepted)
 	can_continue := refresh_installer_screen(g.screen)
@@ -1098,21 +1105,21 @@ installer_screen_proc :: proc "system" (
 
 	switch msg {
 	case win.WM_COMMAND:
-		id := Installer_Screen_Control(win.LOWORD(u32(wparam)))
+		id := Options_Control(win.LOWORD(u32(wparam)))
 		code := win.HIWORD(u32(wparam))
 
 		#partial switch id {
 		case .Release_List:
 			if code == win.CBN_SELCHANGE {
-				combo := win.GetDlgItem(hwnd, i32(Installer_Screen_Control.Release_List))
+				combo := win.GetDlgItem(hwnd, i32(Options_Control.Release_List))
 				g.release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
 				g.nightly = false
 
 				win.CheckRadioButton(
 					hwnd,
-					i32(Installer_Screen_Control.Release),
-					i32(Installer_Screen_Control.Nightly),
-					i32(Installer_Screen_Control.Release),
+					i32(Options_Control.Release),
+					i32(Options_Control.Nightly),
+					i32(Options_Control.Release),
 				)
 
 				can_continue := refresh_installer_screen(hwnd)
@@ -1120,22 +1127,22 @@ installer_screen_proc :: proc "system" (
 			}
 		case .Release, .Nightly, .Path_Check, .SDK_Check, .License_Check:
 			if code == win.BN_CLICKED {
-				path_check := win.GetDlgItem(hwnd, i32(Installer_Screen_Control.Path_Check))
+				path_check := win.GetDlgItem(hwnd, i32(Options_Control.Path_Check))
 
 				if win.IsWindowEnabled(path_check) {
-					g.add_path = is_checked(hwnd, i32(Installer_Screen_Control.Path_Check))
+					g.add_path = is_checked(hwnd, i32(Options_Control.Path_Check))
 				}
 
-				g.nightly = is_checked(hwnd, i32(Installer_Screen_Control.Nightly))
-				g.install_sdk = is_checked(hwnd, i32(Installer_Screen_Control.SDK_Check))
-				g.license_accepted = is_checked(hwnd, i32(Installer_Screen_Control.License_Check))
+				g.nightly = is_checked(hwnd, i32(Options_Control.Nightly))
+				g.install_sdk = is_checked(hwnd, i32(Options_Control.SDK_Check))
+				g.license_accepted = is_checked(hwnd, i32(Options_Control.License_Check))
 				can_continue := refresh_installer_screen(hwnd)
 				win.EnableWindow(g.frame.next, win.BOOL(can_continue))
 			}
 		case .Dir_Edit:
 			if code == win.EN_CHANGE {
 				dir_buf: [win.MAX_PATH]u16
-				dir_edit_id := i32(Installer_Screen_Control.Dir_Edit)
+				dir_edit_id := i32(Options_Control.Dir_Edit)
 				win.GetDlgItemTextW(hwnd, dir_edit_id, &dir_buf[0], win.MAX_PATH)
 				dir := win.wstring_to_utf8(g.install_dir_buf[:], cstring16(&dir_buf[0]))
 				g.install_dir = strings.trim_right(strings.trim_space(dir), "\\/")
@@ -1159,7 +1166,7 @@ installer_screen_proc :: proc "system" (
 					path: [win.MAX_PATH]u16
 
 					if win.SHGetPathFromIDListW(pidl, &path[0]) {
-						dir_edit_id := i32(Installer_Screen_Control.Dir_Edit)
+						dir_edit_id := i32(Options_Control.Dir_Edit)
 						win.SetDlgItemTextW(hwnd, dir_edit_id, cstring16(&path[0]))
 					}
 
@@ -1294,10 +1301,10 @@ installer_screen_proc :: proc "system" (
 }
 
 refresh_updater_screen :: proc(screen: win.HWND) -> bool {
-	release := win.GetDlgItem(screen, i32(Updater_Screen_Control.Release))
-	release_list := win.GetDlgItem(screen, i32(Updater_Screen_Control.Release_List))
-	nightly_text := win.GetDlgItem(screen, i32(Updater_Screen_Control.Nightly_Text))
-	license_check := win.GetDlgItem(screen, i32(Updater_Screen_Control.License_Check))
+	release := win.GetDlgItem(screen, i32(Options_Control.Release))
+	release_list := win.GetDlgItem(screen, i32(Options_Control.Release_List))
+	nightly_text := win.GetDlgItem(screen, i32(Options_Control.Nightly_Text))
+	license_check := win.GetDlgItem(screen, i32(Options_Control.License_Check))
 	has_releases := len(g.releases) > 0
 	release_list_enabled := has_releases && !g.nightly
 	win.EnableWindow(release, win.BOOL(has_releases))
@@ -1346,95 +1353,13 @@ show_updater_screen :: proc() {
 		20,
 	)
 	y += 23
-
-	if g.releases_fetched {
-		radio_style := win.WS_TABSTOP | win.WS_GROUP | win.BS_AUTORADIOBUTTON
-
-		release := create_control(
-			g.screen,
-			i32(Updater_Screen_Control.Release),
-			"BUTTON",
-			"&Release:",
-			radio_style,
-			44,
-			y,
-			135,
-			20,
-		)
-
-		nightly := create_control(
-			g.screen,
-			i32(Updater_Screen_Control.Nightly),
-			"BUTTON",
-			"Latest ni&ghtly build:",
-			win.BS_AUTORADIOBUTTON,
-			44,
-			y + 25,
-			135,
-			20,
-		)
-
-		combo_style := win.WS_TABSTOP | win.WS_GROUP | win.WS_VSCROLL | win.CBS_DROPDOWNLIST
-
-		combo := create_control(
-			g.screen,
-			i32(Updater_Screen_Control.Release_List),
-			"COMBOBOX",
-			"",
-			combo_style,
-			183,
-			y - 1,
-			220,
-			240,
-		)
-
-		create_control(
-			g.screen,
-			i32(Updater_Screen_Control.Nightly_Text),
-			"STATIC",
-			g.latest_nightly.version,
-			win.SS_CENTERIMAGE,
-			183,
-			y + 25,
-			300,
-			20,
-		)
-
-		for r, i in g.releases {
-			label := i == 0 ? screen_tprintf("%s (latest)", r.tag) : r.tag
-
-			win.SendMessageW(
-				combo,
-				win.CB_ADDSTRING,
-				0,
-				transmute(win.LPARAM)screen_temp_wstring(label),
-			)
-		}
-
-		win.SendMessageW(combo, win.CB_SETCURSEL, uintptr(g.release_index), 0)
-		win.SendMessageW(g.nightly ? nightly : release, win.BM_SETCHECK, win.BST_CHECKED, 0)
-	} else {
-		create_control(
-			g.screen,
-			0,
-			"STATIC",
-			"Fetching latest release information.",
-			0,
-			56,
-			y + 2,
-			432,
-			20,
-		)
-
-		win.SetTimer(g.screen, SPINNER_TIMER, 100, nil)
-	}
-
+	create_version_picker(y)
 	y += 57
 	check_style := win.WS_TABSTOP | win.BS_AUTOCHECKBOX
 
 	sdk_check := create_control(
 		g.screen,
-		i32(Updater_Screen_Control.SDK_Check),
+		i32(Options_Control.SDK_Check),
 		"BUTTON",
 		"Reinstall the Windows &SDK and MSVC runtime libraries",
 		check_style,
@@ -1445,48 +1370,7 @@ show_updater_screen :: proc() {
 	)
 
 	y += 24
-	license_check := create_control(
-		g.screen,
-		i32(Updater_Screen_Control.License_Check),
-		"BUTTON",
-		"I &accept the",
-		check_style,
-		50,
-		y,
-		456,
-		20,
-	)
-
-	check_size: win.SIZE
-	win.SendMessageW(license_check, win.BCM_GETIDEALSIZE, 0, transmute(win.LPARAM)&check_size)
-	check_height := scale(20)
-	win.SetWindowPos(license_check, nil, 0, 0, check_size.cx, check_height, win.SWP_NOMOVE)
-	hdc := win.GetDC(g.screen)
-	win.SelectObject(hdc, win.HGDIOBJ(g.font))
-	text_metrics: win.TEXTMETRICW
-	win.GetTextMetricsW(hdc, &text_metrics)
-	space_size: win.SIZE
-	win.GetTextExtentPoint32W(hdc, win.L(" "), 1, &space_size)
-	win.ReleaseDC(g.screen, hdc)
-
-	license_link := create_control(
-		g.screen,
-		i32(Updater_Screen_Control.License_Link),
-		"SysLink",
-		"<a>Microsoft Visual Studio Build Tools license terms</a>",
-		win.WS_TABSTOP,
-		0,
-		0,
-		0,
-		0,
-	)
-
-	link_x := scale(50) + check_size.cx + space_size.cx
-	link_y := scale(y) + (check_height - text_metrics.tmHeight) / 2
-	link_width := scale(488) - link_x
-	link_height := text_metrics.tmHeight
-	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
-
+	license_check := create_license_row(y)
 	set_checked(sdk_check, g.install_sdk)
 	set_checked(license_check, g.license_accepted)
 
@@ -1526,21 +1410,21 @@ updater_screen_proc :: proc "system" (
 
 	switch msg {
 	case win.WM_COMMAND:
-		id := Updater_Screen_Control(win.LOWORD(u32(wparam)))
+		id := Options_Control(win.LOWORD(u32(wparam)))
 		code := win.HIWORD(u32(wparam))
 
 		#partial switch id {
 		case .Release_List:
 			if code == win.CBN_SELCHANGE {
-				combo := win.GetDlgItem(hwnd, i32(Updater_Screen_Control.Release_List))
+				combo := win.GetDlgItem(hwnd, i32(Options_Control.Release_List))
 				g.release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
 				g.nightly = false
 
 				win.CheckRadioButton(
 					hwnd,
-					i32(Updater_Screen_Control.Release),
-					i32(Updater_Screen_Control.Nightly),
-					i32(Updater_Screen_Control.Release),
+					i32(Options_Control.Release),
+					i32(Options_Control.Nightly),
+					i32(Options_Control.Release),
 				)
 
 				can_continue := refresh_updater_screen(hwnd)
@@ -1548,9 +1432,9 @@ updater_screen_proc :: proc "system" (
 			}
 		case .Release, .Nightly, .SDK_Check, .License_Check:
 			if code == win.BN_CLICKED {
-				g.nightly = is_checked(hwnd, i32(Updater_Screen_Control.Nightly))
-				g.install_sdk = is_checked(hwnd, i32(Updater_Screen_Control.SDK_Check))
-				g.license_accepted = is_checked(hwnd, i32(Updater_Screen_Control.License_Check))
+				g.nightly = is_checked(hwnd, i32(Options_Control.Nightly))
+				g.install_sdk = is_checked(hwnd, i32(Options_Control.SDK_Check))
+				g.license_accepted = is_checked(hwnd, i32(Options_Control.License_Check))
 				can_continue := refresh_updater_screen(hwnd)
 				win.EnableWindow(g.frame.next, win.BOOL(can_continue))
 			}
@@ -3461,7 +3345,7 @@ Frame_Control :: enum i32 {
 	Back = 3,
 }
 
-Installer_Screen_Control :: enum i32 {
+Options_Control :: enum i32 {
 	Release = 10,
 	Nightly,
 	Release_List,
@@ -3469,16 +3353,6 @@ Installer_Screen_Control :: enum i32 {
 	Dir_Edit,
 	Browse,
 	Path_Check,
-	SDK_Check,
-	License_Check,
-	License_Link,
-}
-
-Updater_Screen_Control :: enum i32 {
-	Release = 10,
-	Nightly,
-	Release_List,
-	Nightly_Text,
 	SDK_Check,
 	License_Check,
 	License_Link,
