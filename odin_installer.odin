@@ -135,7 +135,7 @@ main :: proc() {
 	common_controls_context := win.ACTCTXW {
 		Size = size_of(win.ACTCTXW),
 		Flags = win.ACTCTX_FLAG_RESOURCE_NAME_VALID,
-		Source = win.utf8_to_wstring(shell32_path, context.temp_allocator),
+		Source = temp_wstring(shell32_path),
 		ResourceName = cstring16(win.MAKEINTRESOURCEW(124)),
 	}
 
@@ -749,6 +749,10 @@ screen_temp_wstring :: proc(s: string) -> win.wstring {
 	return win.utf8_to_wstring(s, g.screen_allocator)
 }
 
+temp_wstring :: proc(s: string) -> win.wstring {
+	return win.utf8_to_wstring(s, context.temp_allocator)
+}
+
 create_new_screen :: proc(new_screen: Screen) {
 	free_all(g.screen_allocator)
 	win.DestroyWindow(g.screen)
@@ -1276,7 +1280,7 @@ installer_screen_proc :: proc "system" (
 
 			win.MessageBoxW(
 				g.hwnd,
-				win.utf8_to_wstring(message, context.temp_allocator),
+				temp_wstring(message),
 				"Odin Installer",
 				win.MB_ICONWARNING,
 			)
@@ -2373,7 +2377,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 				created := win.CreateProcessW(
 					nil,
-					win.utf8_to_wstring(msiexec_cmd, context.temp_allocator),
+					temp_wstring(msiexec_cmd),
 					nil,
 					nil,
 					false,
@@ -2409,7 +2413,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				}
 
 				extracted_msi := fmt.tprintf("%s\\%s", extracted_sdk, msi_name)
-				win.DeleteFileW(win.utf8_to_wstring(extracted_msi, context.temp_allocator))
+				win.DeleteFileW(temp_wstring(extracted_msi))
 			}
 
 			vc_version := newest_dir_name(fmt.tprintf("%s\\VC\\Tools\\MSVC", extracted_sdk))
@@ -2447,8 +2451,8 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				dst := fmt.tprintf("%s\\%s", staging_sdk, msvc_path)
 				dst_parent := dst[:strings.last_index_byte(dst, '\\')]
 				os.make_directory_all(dst_parent)
-				src_w := win.utf8_to_wstring(src, context.temp_allocator)
-				dst_w := win.utf8_to_wstring(dst, context.temp_allocator)
+				src_w := temp_wstring(src)
+				dst_w := temp_wstring(dst)
 
 				if !win.MoveFileExW(src_w, dst_w, 0) {
 					set_error(
@@ -2496,7 +2500,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 			path := fmt.tprintf("%s\\%s", g.install_dir, line[strings.index_byte(line, '\t') + 1:])
 
-			if !win.DeleteFileW(win.utf8_to_wstring(path, context.temp_allocator)) {
+			if !win.DeleteFileW(temp_wstring(path)) {
 				err := win.GetLastError()
 
 				if err != win.ERROR_FILE_NOT_FOUND && err != win.ERROR_PATH_NOT_FOUND {
@@ -2520,7 +2524,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 				parent = parent[:slash]
 
-				if !win.RemoveDirectoryW(win.utf8_to_wstring(parent, context.temp_allocator)) {
+				if !win.RemoveDirectoryW(temp_wstring(parent)) {
 					break
 				}
 			}
@@ -2598,8 +2602,8 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				last_parent = parent
 			}
 
-			src_w := win.utf8_to_wstring(move.src, context.temp_allocator)
-			dst_w := win.utf8_to_wstring(move.dst, context.temp_allocator)
+			src_w := temp_wstring(move.src)
+			dst_w := temp_wstring(move.dst)
 			moved := win.MoveFileExW(src_w, dst_w, win.MOVEFILE_REPLACE_EXISTING)
 
 			if !moved {
@@ -2633,8 +2637,8 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 		if !strings.equal_fold(updater_path, g.installer_exe_path) {
 			copied := win.CopyFileW(
-				win.utf8_to_wstring(g.installer_exe_path, context.temp_allocator),
-				win.utf8_to_wstring(updater_path, context.temp_allocator),
+				temp_wstring(g.installer_exe_path),
+				temp_wstring(updater_path),
 				false,
 			)
 
@@ -2749,7 +2753,7 @@ download :: proc(
 	set_status(fmt.tprintf("Downloading %s...", label))
 	set_marquee(false)
 	escaped_url, _ := strings.replace_all(url, " ", "%20", context.temp_allocator)
-	wurl := win.utf8_to_wstring(escaped_url, context.temp_allocator)
+	wurl := temp_wstring(escaped_url)
 
 	uc := win.URL_COMPONENTS {
 		dwStructSize = size_of(win.URL_COMPONENTS),
@@ -2826,7 +2830,7 @@ download :: proc(
 		header_ok := win.WinHttpQueryHeaders(
 			req,
 			win.WINHTTP_QUERY_CUSTOM,
-			win.utf8_to_wstring(hash_header, context.temp_allocator),
+			temp_wstring(hash_header),
 			&header_buf[0],
 			&header_size,
 			nil,
@@ -3265,7 +3269,7 @@ is_dir_in_path :: proc(dir: string) -> bool {
 
 	dir_identity :: proc(path: string) -> (Dir_Identity, bool) {
 		handle := win.CreateFileW(
-			win.utf8_to_wstring(path, context.temp_allocator),
+			temp_wstring(path),
 			0,
 			win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE,
 			nil,
