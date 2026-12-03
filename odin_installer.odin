@@ -2662,60 +2662,10 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				win.DeleteFileW(win.utf8_to_wstring(extracted_msi, context.temp_allocator))
 			}
 
-			find_data: win.WIN32_FIND_DATAW
-			vc_version := ""
-			msvc_pattern := fmt.tprintf("%s\\VC\\Tools\\MSVC\\*", extracted_sdk)
-			msvc_pattern_w := win.utf8_to_wstring(msvc_pattern, context.temp_allocator)
-			find := win.FindFirstFileW(msvc_pattern_w, &find_data)
-
-			if find != win.INVALID_HANDLE_VALUE {
-				for {
-					name, _ := win.wstring_to_utf8(
-						cstring16(&find_data.cFileName[0]),
-						-1,
-						context.temp_allocator,
-					)
-
-					is_dir := (find_data.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY) != 0
-
-					if is_dir && name != "." && name != ".." && name > vc_version {
-						vc_version = name
-					}
-
-					if !win.FindNextFileW(find, &find_data) {
-						break
-					}
-				}
-
-				win.FindClose(find)
-			}
-
-			sdk_version := ""
-			sdk_pattern := fmt.tprintf("%s\\Windows Kits\\10\\Lib\\*", extracted_sdk)
-			sdk_pattern_w := win.utf8_to_wstring(sdk_pattern, context.temp_allocator)
-			find = win.FindFirstFileW(sdk_pattern_w, &find_data)
-
-			if find != win.INVALID_HANDLE_VALUE {
-				for {
-					name, _ := win.wstring_to_utf8(
-						cstring16(&find_data.cFileName[0]),
-						-1,
-						context.temp_allocator,
-					)
-
-					is_dir := (find_data.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY) != 0
-
-					if is_dir && name != "." && name != ".." && name > sdk_version {
-						sdk_version = name
-					}
-
-					if !win.FindNextFileW(find, &find_data) {
-						break
-					}
-				}
-
-				win.FindClose(find)
-			}
+			vc_tools_pattern := fmt.tprintf("%s\\VC\\Tools\\MSVC\\*", extracted_sdk)
+			vc_version := newest_dir_name(vc_tools_pattern)
+			sdk_lib_pattern := fmt.tprintf("%s\\Windows Kits\\10\\Lib\\*", extracted_sdk)
+			sdk_version := newest_dir_name(sdk_lib_pattern)
 
 			if vc_version == "" || sdk_version == "" {
 				set_error("The extracted Windows SDK or MSVC libraries are incomplete.")
@@ -3645,6 +3595,44 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 	}
 
 	return false
+}
+
+newest_dir_name :: proc(pattern: string) -> string {
+	find_data: win.WIN32_FIND_DATAW
+	pattern_w := win.utf8_to_wstring(pattern, context.temp_allocator)
+	find := win.FindFirstFileW(pattern_w, &find_data)
+
+	if find == win.INVALID_HANDLE_VALUE {
+		return ""
+	}
+
+	newest := ""
+
+	for {
+		name, _ := win.wstring_to_utf8(
+			cstring16(&find_data.cFileName[0]),
+			-1,
+			context.temp_allocator,
+		)
+
+		is_dir := (find_data.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY) != 0
+		is_newer := is_dir && name > newest
+
+		if name == "." || name == ".." {
+			is_newer = false
+		}
+
+		if is_newer {
+			newest = name
+		}
+
+		if !win.FindNextFileW(find, &find_data) {
+			break
+		}
+	}
+
+	win.FindClose(find)
+	return newest
 }
 
 is_dir_empty :: proc(dir: string) -> bool {
