@@ -24,6 +24,7 @@ import "core:encoding/hex"
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
+import "core:os"
 import "core:strconv"
 import "core:strings"
 import win "core:sys/windows"
@@ -168,9 +169,7 @@ main :: proc() {
 	// currently running odin-updater.exe, which is copied into the Odin install folder after the
 	// initial install.
 	manifest_path := fmt.tprintf("%s\\%s", installer_dir, MANIFEST_FILE)
-	manifest_path_w := win.utf8_to_wstring(manifest_path, context.temp_allocator)
-	manifest_attributes := win.GetFileAttributesW(manifest_path_w)
-	g.is_updater = manifest_attributes != win.INVALID_FILE_ATTRIBUTES
+	g.is_updater = os.exists(manifest_path)
 
 	CLIENT_HEIGHT :: 358
 	UPDATER_CLIENT_HEIGHT :: 310
@@ -187,25 +186,10 @@ main :: proc() {
 
 	if g.is_updater {
 		g.current_version = "unknown"
+		manifest_data, manifest_err := os.read_entire_file(manifest_path, context.temp_allocator)
 
-		manifest_handle := win.CreateFileW(
-			manifest_path_w,
-			win.GENERIC_READ,
-			win.FILE_SHARE_READ,
-			nil,
-			win.OPEN_EXISTING,
-			win.FILE_ATTRIBUTE_NORMAL,
-			nil,
-		)
-
-		if manifest_handle != win.INVALID_HANDLE_VALUE {
-			manifest_head: [512]u8
-			manifest_read: win.DWORD
-			head_size := win.DWORD(len(manifest_head))
-			win.ReadFile(manifest_handle, &manifest_head[0], head_size, &manifest_read, nil)
-			win.CloseHandle(manifest_handle)
-			head_text := string(manifest_head[:manifest_read])
-			head_lines := strings.split_lines(head_text, context.allocator)
+		if manifest_err == nil {
+			head_lines := strings.split_lines(string(manifest_data), context.temp_allocator)
 			first_line := head_lines[0]
 
 			if strings.has_prefix(first_line, "version\t") {
@@ -1303,8 +1287,7 @@ installer_screen_proc :: proc "system" (
 
 		if !is_dir_empty(g.install_dir) {
 			updater_path := fmt.tprintf("%s\\%s", g.install_dir, UPDATER_EXE)
-			updater_path_w := win.utf8_to_wstring(updater_path, context.temp_allocator)
-			has_updater := win.GetFileAttributesW(updater_path_w) != win.INVALID_FILE_ATTRIBUTES
+			has_updater := os.exists(updater_path)
 			message := fmt.tprintf("%s must be an empty folder.", g.install_dir)
 
 			if has_updater {
@@ -2179,9 +2162,8 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	install: {
 		install_dir_w := win.utf8_to_wstring(g.install_dir, context.temp_allocator)
 		win.SHCreateDirectoryExW(nil, install_dir_w, nil)
-		install_dir_attributes := win.GetFileAttributesW(install_dir_w)
 
-		if install_dir_attributes == win.INVALID_FILE_ATTRIBUTES {
+		if !os.exists(g.install_dir) {
 			set_error("Could not create install folder %s.", g.install_dir)
 			break install
 		}
@@ -2195,34 +2177,10 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 		}
 
 		old_manifest_lines := make([dynamic]string, context.temp_allocator)
+		manifest_data, manifest_err := os.read_entire_file(manifest_path, context.temp_allocator)
 
-		manifest_handle := win.CreateFileW(
-			win.utf8_to_wstring(manifest_path, context.temp_allocator),
-			win.GENERIC_READ,
-			win.FILE_SHARE_READ,
-			nil,
-			win.OPEN_EXISTING,
-			win.FILE_ATTRIBUTE_NORMAL,
-			nil,
-		)
-
-		if manifest_handle != win.INVALID_HANDLE_VALUE {
-			manifest_size: win.LARGE_INTEGER
-			win.GetFileSizeEx(manifest_handle, &manifest_size)
-			manifest_data := make([]u8, int(manifest_size), context.temp_allocator)
-			manifest_read: win.DWORD
-
-			win.ReadFile(
-				manifest_handle,
-				raw_data(manifest_data),
-				win.DWORD(len(manifest_data)),
-				&manifest_read,
-				nil,
-			)
-
-			win.CloseHandle(manifest_handle)
-			manifest_text := string(manifest_data[:manifest_read])
-			manifest_lines := strings.split_lines(manifest_text, context.temp_allocator)
+		if manifest_err == nil {
+			manifest_lines := strings.split_lines(string(manifest_data), context.temp_allocator)
 
 			for line in manifest_lines {
 				if strings.has_prefix(line, "odin\t") || strings.has_prefix(line, "msvc\t") {
@@ -2282,10 +2240,8 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 		}
 
 		odin_exe_path := fmt.tprintf("%s\\odin.exe", staging_odin)
-		odin_exe_path_w := win.utf8_to_wstring(odin_exe_path, context.temp_allocator)
-		odin_exe_attributes := win.GetFileAttributesW(odin_exe_path_w)
 
-		if odin_exe_attributes == win.INVALID_FILE_ATTRIBUTES {
+		if !os.exists(odin_exe_path) {
 			set_error("odin.exe was not found after extracting the archive.")
 			break install
 		}
@@ -2561,7 +2517,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 				msi_path := fmt.tprintf("%s\\%s", temp_dir, msi_name)
 
-				if !write_file(msi_path, msi) {
+				if os.write_entire_file(msi_path, msi) != nil {
 					set_error("Could not write %s.", msi_path)
 					break install
 				}
@@ -2579,10 +2535,8 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 					}
 
 					cab_path := fmt.tprintf("%s\\%s", temp_dir, cab_name)
-					cab_path_w := win.utf8_to_wstring(cab_path, context.temp_allocator)
-					cab_attributes := win.GetFileAttributesW(cab_path_w)
 
-					if cab_attributes != win.INVALID_FILE_ATTRIBUTES {
+					if os.exists(cab_path) {
 						continue
 					}
 
@@ -2595,7 +2549,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 						break install
 					}
 
-					if !write_file(cab_path, cab) {
+					if os.write_entire_file(cab_path, cab) != nil {
 						set_error("Could not write %s.", cab_path)
 						break install
 					}
@@ -2899,7 +2853,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			fmt.sbprintf(&manifest_builder, "%s\n", line)
 		}
 
-		if !write_file(manifest_path, manifest_builder.buf[:]) {
+		if os.write_entire_file(manifest_path, manifest_builder.buf[:]) != nil {
 			set_error("Could not write %s.", manifest_path)
 			break install
 		}
@@ -3184,27 +3138,6 @@ download :: proc(
 	return data[:], true
 }
 
-write_file :: proc(path: string, data: []u8) -> bool {
-	h := win.CreateFileW(
-		win.utf8_to_wstring(path, context.temp_allocator),
-		win.GENERIC_WRITE,
-		0,
-		nil,
-		win.CREATE_ALWAYS,
-		win.FILE_ATTRIBUTE_NORMAL,
-		nil,
-	)
-
-	if h == win.INVALID_HANDLE_VALUE {
-		return false
-	}
-
-	written: win.DWORD
-	ok := win.WriteFile(h, raw_data(data), win.DWORD(len(data)), &written, nil)
-	win.CloseHandle(h)
-	return bool(ok) && int(written) == len(data)
-}
-
 read_registry_string :: proc(
 	key: win.HKEY,
 	sub_key: win.LPCWSTR,
@@ -3404,11 +3337,6 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 		return found
 	}
 
-	file_exists :: proc(path: string) -> bool {
-		attributes := win.GetFileAttributesW(win.utf8_to_wstring(path, context.temp_allocator))
-		return attributes != win.INVALID_FILE_ATTRIBUTES
-	}
-
 	arena: runtime.Arena
 	defer runtime.arena_destroy(&arena)
 	context.allocator = runtime.arena_allocator(&arena) 
@@ -3501,27 +3429,13 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 			TOOLS_FILE_SUFFIX :: "\\VC\\Auxiliary\\Build\\Microsoft.VCToolsVersion.default.txt"
 			tools_parts := []string{install_path, TOOLS_FILE_SUFFIX}
 			tools_filename := strings.concatenate(tools_parts, context.temp_allocator)
+			tools_data, tools_err := os.read_entire_file(tools_filename, context.temp_allocator)
 
-			tools_handle := win.CreateFileW(
-				win.utf8_to_wstring(tools_filename, context.temp_allocator),
-				win.GENERIC_READ,
-				win.FILE_SHARE_READ,
-				nil,
-				win.OPEN_EXISTING,
-				win.FILE_ATTRIBUTE_NORMAL,
-				nil,
-			)
-
-			if tools_handle == win.INVALID_HANDLE_VALUE {
+			if tools_err != nil {
 				continue
 			}
 
-			tools_buf: [256]u8
-			tools_read: win.DWORD
-			tools_buf_len := win.DWORD(len(tools_buf))
-			win.ReadFile(tools_handle, &tools_buf[0], tools_buf_len, &tools_read, nil)
-			win.CloseHandle(tools_handle)
-			tools_version := strings.trim_space(string(tools_buf[:tools_read]))
+			tools_version := strings.trim_space(string(tools_data))
 
 			vcruntime_parts := []string {
 				install_path,
@@ -3532,7 +3446,7 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 
 			vcruntime_file := strings.concatenate(vcruntime_parts, context.temp_allocator)
 
-			if file_exists(vcruntime_file) {
+			if os.exists(vcruntime_file) {
 				return true
 			}
 		}
@@ -3565,7 +3479,7 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 		vcruntime_parts := []string{base_path, "VC\\Lib\\amd64\\vcruntime.lib"}
 		vcruntime_file := strings.concatenate(vcruntime_parts, context.temp_allocator)
 
-		if file_exists(vcruntime_file) {
+		if os.exists(vcruntime_file) {
 			return true
 		}
 	}
