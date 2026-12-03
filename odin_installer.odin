@@ -583,9 +583,9 @@ releases_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	context = runtime.default_context()
 
 	ODIN_RELEASES_URL :: "https://api.github.com/repos/odin-lang/Odin/releases?per_page=20"
-	index, index_result := download(ODIN_RELEASES_URL, "release list")
+	index, index_ok := download(ODIN_RELEASES_URL, "release list")
 
-	if index_result != .Ok {
+	if !index_ok {
 		win.PostMessageW(g.hwnd, WM_APP_RELEASE_LIST_FAILED, 0, 0)
 		free_all(context.temp_allocator)
 		return 0
@@ -664,9 +664,9 @@ releases_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	}
 
 	ODIN_NIGHTLY_URL :: "https://f001.backblazeb2.com/file/odin-binaries/nightly.json"
-	nightly_index, nightly_result := download(ODIN_NIGHTLY_URL, "nightly build list")
+	nightly_index, nightly_ok := download(ODIN_NIGHTLY_URL, "nightly build list")
 
-	if nightly_result != .Ok {
+	if !nightly_ok {
 		win.PostMessageW(g.hwnd, WM_APP_RELEASE_LIST_FAILED, 0, 0)
 		free_all(context.temp_allocator)
 		return 0
@@ -2259,7 +2259,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 		g.installed_name = strings.clone(odin_version, context.allocator)
 
-		odin_zip, odin_zip_result := download(
+		odin_zip, odin_zip_ok := download(
 			odin_url,
 			odin_name,
 			odin_hash,
@@ -2267,13 +2267,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			odin_hash_header,
 		)
 
-		if odin_zip_result == .Hash_Mismatch {
-			set_error("%s was downloaded, but its checksum does not match.", odin_name)
-			break install
-		}
-
-		if odin_zip_result != .Ok {
-			set_error("Could not download %s.", odin_name)
+		if !odin_zip_ok {
 			break install
 		}
 
@@ -2309,10 +2303,9 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			}
 
 			VS_CHANNEL_URL :: "https://aka.ms/vs/stable/channel"
-			channel, channel_result := download(VS_CHANNEL_URL, "Visual Studio channel manifest")
+			channel, channel_ok := download(VS_CHANNEL_URL, "the Visual Studio channel manifest")
 
-			if channel_result != .Ok {
-				set_error("Could not download the Visual Studio channel manifest.")
+			if !channel_ok {
 				break install
 			}
 
@@ -2340,10 +2333,9 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				break install
 			}
 
-			manifest, manifest_result := download(manifest_url, "Visual Studio package manifest")
+			manifest, manifest_ok := download(manifest_url, "the Visual Studio package manifest")
 
-			if manifest_result != .Ok {
-				set_error("Could not download the Visual Studio package manifest.")
+			if !manifest_ok {
 				break install
 			}
 
@@ -2519,19 +2511,9 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 					vc_payload_obj, _ := vc_payload.(json.Object)
 					vsix_url, _ := vc_payload_obj["url"].(json.String)
 					vsix_sha256, _ := vc_payload_obj["sha256"].(json.String)
-					vsix, vsix_result := download(vsix_url, vc_package_ids[i], vsix_sha256)
+					vsix, vsix_ok := download(vsix_url, vc_package_ids[i], vsix_sha256)
 
-					if vsix_result == .Hash_Mismatch {
-						set_error(
-							"%s was downloaded, but its checksum does not match.",
-							vc_package_ids[i],
-						)
-
-						break install
-					}
-
-					if vsix_result != .Ok {
-						set_error("Could not download %s.", vc_package_ids[i])
+					if !vsix_ok {
 						break install
 					}
 
@@ -2571,15 +2553,9 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 				msi_url, _ := msi_payload["url"].(json.String)
 				msi_sha256, _ := msi_payload["sha256"].(json.String)
-				msi, msi_result := download(msi_url, msi_name, msi_sha256)
+				msi, msi_ok := download(msi_url, msi_name, msi_sha256)
 
-				if msi_result == .Hash_Mismatch {
-					set_error("%s was downloaded, but its checksum does not match.", msi_name)
-					break install
-				}
-
-				if msi_result != .Ok {
-					set_error("Could not download %s.", msi_name)
+				if !msi_ok {
 					break install
 				}
 
@@ -2613,15 +2589,9 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 					cab_label := fmt.tprintf("%s (%s)", msi_name, cab_name)
 					cab_url, _ := cab_payload["url"].(json.String)
 					cab_sha256, _ := cab_payload["sha256"].(json.String)
-					cab, cab_result := download(cab_url, cab_label, cab_sha256)
+					cab, cab_ok := download(cab_url, cab_label, cab_sha256)
 
-					if cab_result == .Hash_Mismatch {
-						set_error("%s was downloaded, but its checksum does not match.", cab_name)
-						break install
-					}
-
-					if cab_result != .Ok {
-						set_error("Could not download %s.", cab_name)
+					if !cab_ok {
 						break install
 					}
 
@@ -3112,9 +3082,15 @@ download :: proc(
 	hash_algorithm := hash.Algorithm.SHA256,
 	hash_header := "",
 ) -> (
-	[]u8,
-	Download_Result,
+	result: []u8,
+	ok: bool,
 ) {
+	error_format := "Could not download %s."
+
+	defer if !ok {
+		set_error(error_format, label)
+	}
+
 	set_status(fmt.tprintf("Downloading %s...", label))
 	set_marquee(false)
 	escaped_url, _ := strings.replace_all(url, " ", "%20", context.temp_allocator)
@@ -3128,7 +3104,7 @@ download :: proc(
 	}
 
 	if !win.WinHttpCrackUrl(wurl, 0, 0, &uc) {
-		return nil, .Failed
+		return nil, false
 	}
 
 	host: [512]u16
@@ -3137,7 +3113,7 @@ download :: proc(
 	conn := win.WinHttpConnect(g.session, cstring16(&host[0]), uc.nPort, 0)
 
 	if conn == nil {
-		return nil, .Failed
+		return nil, false
 	}
 
 	defer win.WinHttpCloseHandle(conn)
@@ -3153,7 +3129,7 @@ download :: proc(
 	)
 
 	if req == nil {
-		return nil, .Failed
+		return nil, false
 	}
 
 	defer win.WinHttpCloseHandle(req)
@@ -3161,13 +3137,13 @@ download :: proc(
 	sent := win.WinHttpSendRequest(req, nil, 0, nil, 0, 0, 0)
 
 	if !sent {
-		return nil, .Failed
+		return nil, false
 	}
 
 	received := win.WinHttpReceiveResponse(req, nil)
 
 	if !received {
-		return nil, .Failed
+		return nil, false
 	}
 
 	status: win.DWORD
@@ -3183,7 +3159,7 @@ download :: proc(
 	)
 
 	if status != 200 {
-		return nil, .Failed
+		return nil, false
 	}
 
 	hash_to_verify := expected_hash
@@ -3226,14 +3202,14 @@ download :: proc(
 	for {
 		if intrinsics.atomic_load(&g.cancel_state) == CANCEL_REQUESTED {
 			delete(data)
-			return nil, .Failed
+			return nil, false
 		}
 
 		read: win.DWORD
 
 		if !win.WinHttpReadData(req, &buf[0], len(buf), &read) {
 			delete(data)
-			return nil, .Failed
+			return nil, false
 		}
 
 		if read == 0 {
@@ -3270,11 +3246,12 @@ download :: proc(
 
 		if !strings.equal_fold(string(digest_hex), hash_to_verify) {
 			delete(data)
-			return nil, .Hash_Mismatch
+			error_format = "%s was downloaded, but its checksum does not match."
+			return nil, false
 		}
 	}
 
-	return data[:], .Ok
+	return data[:], true
 }
 
 write_file :: proc(path: string, data: []u8) -> bool {
@@ -3834,12 +3811,6 @@ Nightly :: struct {
 	url: string,
 	sha1: string,
 	sha1_header: string,
-}
-
-Download_Result :: enum {
-	Ok,
-	Failed,
-	Hash_Mismatch,
 }
 
 Release :: struct {
