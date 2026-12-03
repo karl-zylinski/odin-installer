@@ -575,39 +575,11 @@ releases_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	MIN_PUBLISHED_AT :: "2026-11-07"
 	root, _ := json.parse(index, allocator = context.allocator)
 	releases_json, _ := root.(json.Array)
-	release_count := 0
-
-	for release in releases_json {
-		release_obj, _ := release.(json.Object)
-		published_at, _ := release_obj["published_at"].(json.String)
-
-		if published_at < MIN_PUBLISHED_AT {
-			continue
-		}
-
-		assets, _ := release_obj["assets"].(json.Array)
-		has_windows_zip := false
-
-		for asset in assets {
-			asset_obj, _ := asset.(json.Object)
-			name, _ := asset_obj["name"].(json.String)
-
-			if strings.contains(name, "windows") && strings.has_suffix(name, ".zip") {
-				has_windows_zip = true
-			}
-		}
-
-		if has_windows_zip {
-			release_count += 1
-		}
-	}
-
 	MAX_RELEASES :: 10
-	releases := make([]Release, min(release_count, MAX_RELEASES), context.allocator)
-	release_index := 0
+	releases := make([dynamic]Release, 0, MAX_RELEASES, context.allocator)
 
 	for release in releases_json {
-		if release_index == len(releases) {
+		if len(releases) == MAX_RELEASES {
 			break
 		}
 
@@ -629,18 +601,17 @@ releases_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			url, _ := asset_obj["browser_download_url"].(json.String)
 			digest, _ := asset_obj["digest"].(json.String)
 			sha256 := strings.trim_prefix(digest, "sha256:")
-			is_windows_zip := strings.contains(name, "windows") && strings.has_suffix(name, ".zip")
 			rank := arch_rank(name)
+			is_better := is_windows_zip(name) && rank > picked_rank
 
-			if is_windows_zip && rank > picked_rank {
+			if is_better {
 				picked = Release{tag, name, url, sha256}
 				picked_rank = rank
 			}
 		}
 
 		if picked.name != "" {
-			releases[release_index] = picked
-			release_index += 1
+			append(&releases, picked)
 		}
 	}
 
@@ -668,15 +639,18 @@ releases_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			url, _ := entry_obj["url"].(json.String)
 			sha1, _ := entry_obj["sha1"].(json.String)
 
-			is_windows_zip := (
-				strings.contains(name, "windows") &&
-				strings.has_suffix(name, ".zip")
-			)
-
 			rank := arch_rank(name)
-			is_better_same_date := date == latest_nightly_date && rank > latest_nightly_rank
+			is_better := date > latest_nightly_date
 
-			if is_windows_zip && (date > latest_nightly_date || is_better_same_date) {
+			if date == latest_nightly_date {
+				is_better = rank > latest_nightly_rank
+			}
+
+			if !is_windows_zip(name) {
+				is_better = false
+			}
+
+			if is_better {
 				latest_nightly_date = date
 				latest_nightly_rank = rank
 				version := fmt.aprintf("nightly %s", date, allocator = context.allocator)
@@ -698,6 +672,10 @@ releases_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	win.PostMessageW(g.hwnd, WM_APP_RELEASE_LIST_FETCHED, uintptr(len(releases)), releases_ptr)
 	free_all(context.temp_allocator)
 	return 0
+}
+
+is_windows_zip :: proc(name: string) -> bool {
+	return strings.contains(name, "windows") && strings.has_suffix(name, ".zip")
 }
 
 arch_rank :: proc(name: string) -> int {
