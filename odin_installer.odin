@@ -64,19 +64,19 @@ UPDATER_TEXT_HEIGHT :: 28
 INSTALLER_SPINNER_Y :: 36
 
 @(rodata)
-g_page_class_names := [Page]win.LPCWSTR {
-	.Installer = "OdinInstallerPage",
-	.Updater = "OdinUpdaterPage",
-	.Installer_Progress = "OdinInstallerProgressPage",
-	.Updater_Progress = "OdinUpdaterProgressPage",
-	.Installer_Finished = "OdinInstallerFinishedPage",
-	.Updater_Finished = "OdinUpdaterFinishedPage",
+g_screen_class_names := [Screen]win.LPCWSTR {
+	.Installer = "OdinInstallerScreen",
+	.Updater = "OdinUpdaterScreen",
+	.Installer_Progress = "OdinInstallerProgressScreen",
+	.Updater_Progress = "OdinUpdaterProgressScreen",
+	.Installer_Finished = "OdinInstallerFinishedScreen",
+	.Updater_Finished = "OdinUpdaterFinishedScreen",
 }
 
 g_hwnd: win.HWND
 g_instance: win.HINSTANCE
 g_ctx: runtime.Context
-g_page: win.HWND
+g_screen: win.HWND
 g_frame: Frame
 g_dpi: win.UINT
 g_system_dpi: win.UINT
@@ -92,8 +92,8 @@ g_is_updater: bool
 g_installer_exe_path: string
 g_install_dir_buf: [win.MAX_PATH * 4]u8
 g_error_buf: [2048]u8
-g_page_arena: runtime.Arena
-g_page_allocator: runtime.Allocator
+g_screen_arena: runtime.Arena
+g_screen_allocator: runtime.Allocator
 g_native_arch: Arch
 g_install_dir: string
 g_nightly: bool
@@ -122,7 +122,7 @@ g_finished_cancelled: bool
 
 main :: proc() {
 	g_ctx = context
-	g_page_allocator = runtime.arena_allocator(&g_page_arena)
+	g_screen_allocator = runtime.arena_allocator(&g_screen_arena)
 	system_dir_buf: [win.MAX_PATH]u16
 	win.GetSystemDirectoryW(&system_dir_buf[0], win.MAX_PATH)
 	system_dir_w := cstring16(&system_dir_buf[0])
@@ -249,26 +249,26 @@ main :: proc() {
 
 	win.RegisterClassExW(&wc)
 
-	page_procs := [Page]win.WNDPROC {
-		.Installer = installer_page_proc,
-		.Updater = updater_page_proc,
-		.Installer_Progress = installer_progress_page_proc,
-		.Updater_Progress = updater_progress_page_proc,
-		.Installer_Finished = installer_finished_page_proc,
-		.Updater_Finished = updater_finished_page_proc,
+	screen_procs := [Screen]win.WNDPROC {
+		.Installer = installer_screen_proc,
+		.Updater = updater_screen_proc,
+		.Installer_Progress = installer_progress_screen_proc,
+		.Updater_Progress = updater_progress_screen_proc,
+		.Installer_Finished = installer_finished_screen_proc,
+		.Updater_Finished = updater_finished_screen_proc,
 	}
 
-	for page_proc, page in page_procs {
-		page_wc := win.WNDCLASSEXW {
+	for screen_proc, screen in screen_procs {
+		screen_wc := win.WNDCLASSEXW {
 			cbSize = size_of(win.WNDCLASSEXW),
-			lpfnWndProc = page_proc,
+			lpfnWndProc = screen_proc,
 			hInstance = g_instance,
 			hCursor = win.LoadCursorA(nil, win.IDC_ARROW),
 			hbrBackground = win.HBRUSH(uintptr(win.COLOR_BTNFACE + 1)),
-			lpszClassName = g_page_class_names[page],
+			lpszClassName = g_screen_class_names[screen],
 		}
 
-		win.RegisterClassExW(&page_wc)
+		win.RegisterClassExW(&screen_wc)
 	}
 
 	style := win.WS_CAPTION | win.WS_SYSMENU | win.WS_MINIMIZEBOX | win.WS_CLIPCHILDREN
@@ -316,9 +316,9 @@ main :: proc() {
 	win.SetWindowPos(g_hwnd, nil, left, top, width, height, win.SWP_NOZORDER)
 
 	if g_is_updater {
-		show_updater_page()
+		show_updater_screen()
 	} else {
-		show_installer_page()
+		show_installer_screen()
 	}
 
 	win.ShowWindow(g_hwnd, win.SW_SHOW)
@@ -349,7 +349,7 @@ main :: proc() {
 
 // The main wnd proc for the generic stuff.
 //
-// Note that each page of the installer has its own wndproc.
+// Note that each screen (step) of the installer has its own wndproc.
 wnd_proc :: proc "system" (
 	hwnd: win.HWND,
 	msg: win.UINT,
@@ -362,7 +362,7 @@ wnd_proc :: proc "system" (
 	case win.WM_DPICHANGED:
 		g_dpi = win.UINT(win.LOWORD(u32(wparam)))
 		rebuild_frame_and_fonts()
-		win.SendMessageW(g_page, WM_APP_REBUILD, 0, 0)
+		win.SendMessageW(g_screen, WM_APP_REBUILD, 0, 0)
 		r := cast(^win.RECT)uintptr(lparam)
 
 		win.SetWindowPos(
@@ -401,43 +401,43 @@ wnd_proc :: proc "system" (
 		#partial switch Frame_Control(win.LOWORD(u32(wparam))) {
 		case .Next:
 			if win.IsWindowEnabled(g_frame.next) {
-				win.SendMessageW(g_page, WM_APP_NEXT, 0, 0)
+				win.SendMessageW(g_screen, WM_APP_NEXT, 0, 0)
 			}
 		case .Cancel:
-			win.SendMessageW(g_page, WM_APP_CANCEL, 0, 0)
+			win.SendMessageW(g_screen, WM_APP_CANCEL, 0, 0)
 		}
 
 		return 0
 
 	case win.WM_CLOSE:
-		win.SendMessageW(g_page, WM_APP_CANCEL, 0, 0)
+		win.SendMessageW(g_screen, WM_APP_CANCEL, 0, 0)
 		return 0
 
 	case WM_APP_INSTALL_FINISHED:
-		win.SendMessageW(g_page, WM_APP_INSTALL_FINISHED, wparam, 0)
+		win.SendMessageW(g_screen, WM_APP_INSTALL_FINISHED, wparam, 0)
 		return 0
 
 	case WM_APP_SET_PROGRESS_STATUS:
 		delete(g_progress_status, context.allocator)
 		g_progress_status = strings.clone((cast(^string)uintptr(lparam))^, context.allocator)
-		win.SendMessageW(g_page, WM_APP_SET_PROGRESS_STATUS, 0, 0)
+		win.SendMessageW(g_screen, WM_APP_SET_PROGRESS_STATUS, 0, 0)
 		return 0
 
 	case WM_APP_SET_STEP:
 		g_current_step = Install_Step(wparam)
-		win.SendMessageW(g_page, WM_APP_SET_STEP, 0, 0)
+		win.SendMessageW(g_screen, WM_APP_SET_STEP, 0, 0)
 		return 0
 
 	case WM_APP_SET_PROGRESS:
 		g_progress_pos = int(wparam)
 
-		win.SendMessageW(g_page, WM_APP_SET_PROGRESS, 0, 0)
+		win.SendMessageW(g_screen, WM_APP_SET_PROGRESS, 0, 0)
 		return 0
 
 	case WM_APP_SET_PROGRESS_MARQUEE:
 		g_progress_marquee = wparam == 1
 		g_progress_pos = 0
-		win.SendMessageW(g_page, WM_APP_SET_PROGRESS_MARQUEE, 0, 0)
+		win.SendMessageW(g_screen, WM_APP_SET_PROGRESS_MARQUEE, 0, 0)
 		return 0
 
 	case WM_APP_DISABLE_CANCEL:
@@ -463,7 +463,7 @@ wnd_proc :: proc "system" (
 			g_nightly = true
 		}
 
-		win.SendMessageW(g_page, WM_APP_RELEASE_LIST_FETCHED, 0, 0)
+		win.SendMessageW(g_screen, WM_APP_RELEASE_LIST_FETCHED, 0, 0)
 		return 0
 
 	case win.WM_DESTROY:
@@ -759,7 +759,7 @@ create_control :: proc(
 	hwnd := win.CreateWindowExW(
 		0,
 		class,
-		page_temp_wstring(text),
+		screen_temp_wstring(text),
 		win.WS_CHILD | win.WS_VISIBLE | style,
 		x * dpi / 96,
 		y * dpi / 96,
@@ -775,7 +775,7 @@ create_control :: proc(
 	return hwnd
 }
 
-add_disabled_tooltip :: proc(page: win.HWND, control: win.HWND, text: string) {
+add_disabled_tooltip :: proc(screen: win.HWND, control: win.HWND, text: string) {
 	if g_tooltip == nil {
 		g_tooltip = win.CreateWindowExW(
 			win.WS_EX_TOPMOST,
@@ -786,7 +786,7 @@ add_disabled_tooltip :: proc(page: win.HWND, control: win.HWND, text: string) {
 			win.CW_USEDEFAULT,
 			win.CW_USEDEFAULT,
 			win.CW_USEDEFAULT,
-			page,
+			screen,
 			nil,
 			g_instance,
 			nil,
@@ -800,43 +800,43 @@ add_disabled_tooltip :: proc(page: win.HWND, control: win.HWND, text: string) {
 	win.GetWindowRect(control, &rect)
 	top_left := win.POINT{rect.left, rect.top}
 	bottom_right := win.POINT{rect.right, rect.bottom}
-	win.ScreenToClient(page, &top_left)
-	win.ScreenToClient(page, &bottom_right)
+	win.ScreenToClient(screen, &top_left)
+	win.ScreenToClient(screen, &bottom_right)
 
 	info := win.TOOLINFOW {
 		cbSize = size_of(win.TOOLINFOW),
 		uFlags = win.TTF_SUBCLASS,
-		hwnd = page,
+		hwnd = screen,
 		uId = win.UINT_PTR(uintptr(control)),
 		rect = win.RECT{top_left.x, top_left.y, bottom_right.x, bottom_right.y},
-		lpszText = win.LPWSTR(rawptr(page_temp_wstring(text))),
+		lpszText = win.LPWSTR(rawptr(screen_temp_wstring(text))),
 	}
 
 	win.SendMessageW(g_tooltip, win.TTM_ADDTOOLW, 0, transmute(win.LPARAM)&info)
 }
 
-is_checked :: proc(page: win.HWND, id: i32) -> bool {
-	return win.SendMessageW(win.GetDlgItem(page, id), win.BM_GETCHECK, 0, 0) == win.BST_CHECKED
+is_checked :: proc(screen: win.HWND, id: i32) -> bool {
+	return win.SendMessageW(win.GetDlgItem(screen, id), win.BM_GETCHECK, 0, 0) == win.BST_CHECKED
 }
 
-page_tprintf :: proc(format: string, args: ..any) -> string {
-	return fmt.aprintf(format, ..args, allocator = g_page_allocator)
+screen_tprintf :: proc(format: string, args: ..any) -> string {
+	return fmt.aprintf(format, ..args, allocator = g_screen_allocator)
 }
 
-page_temp_wstring :: proc(s: string) -> win.wstring {
-	return win.utf8_to_wstring(s, g_page_allocator)
+screen_temp_wstring :: proc(s: string) -> win.wstring {
+	return win.utf8_to_wstring(s, g_screen_allocator)
 }
 
-create_new_page :: proc(new_page: Page) {
-	free_all(g_page_allocator)
+create_new_screen :: proc(new_screen: Screen) {
+	free_all(g_screen_allocator)
 	win.DestroyWindow(g_tooltip)
 	g_tooltip = nil
-	win.DestroyWindow(g_page)
+	win.DestroyWindow(g_screen)
 	dpi := i32(g_dpi)
 
-	g_page = win.CreateWindowExW(
+	g_screen = win.CreateWindowExW(
 		win.WS_EX_CONTROLPARENT,
-		g_page_class_names[new_page],
+		g_screen_class_names[new_screen],
 		nil,
 		win.WS_CHILD | win.WS_VISIBLE | win.WS_CLIPCHILDREN,
 		0,
@@ -852,12 +852,12 @@ create_new_page :: proc(new_page: Page) {
 
 text_height :: proc(text: string, font: win.HFONT, width: i32) -> i32 {
 	dpi := i32(g_dpi)
-	hdc := win.GetDC(g_page)
+	hdc := win.GetDC(g_screen)
 	win.SelectObject(hdc, win.HGDIOBJ(font))
 	rect := win.RECT{0, 0, width * dpi / 96, 0}
 	format := win.DrawTextFormat(0x00000400 | 0x00000010 | 0x00002000 | 0x00000800)
-	win.DrawTextW(hdc, page_temp_wstring(text), -1, &rect, format)
-	win.ReleaseDC(g_page, hdc)
+	win.DrawTextW(hdc, screen_temp_wstring(text), -1, &rect, format)
+	win.ReleaseDC(g_screen, hdc)
 	return (rect.bottom * 96 + dpi - 1) / dpi
 }
 
@@ -868,8 +868,8 @@ set_frame_state :: proc(
 	cancel_enabled := false,
 	cancel_visible := false,
 ) {
-	win.SetWindowTextW(g_frame.title, page_temp_wstring(title))
-	win.SetWindowTextW(g_frame.next, page_temp_wstring(next_text))
+	win.SetWindowTextW(g_frame.title, screen_temp_wstring(title))
+	win.SetWindowTextW(g_frame.next, screen_temp_wstring(next_text))
 	win.EnableWindow(g_frame.next, win.BOOL(next_enabled))
 	win.EnableWindow(g_frame.cancel, win.BOOL(cancel_enabled))
 	win.ShowWindow(g_frame.cancel, cancel_visible ? win.SW_SHOW : win.SW_HIDE)
@@ -897,12 +897,12 @@ paint_spinner :: proc(hdc: win.HDC, spinner_y: i32) {
 	}
 }
 
-refresh_installer_page :: proc(page: win.HWND) -> bool {
-	release := win.GetDlgItem(page, i32(Installer_Page_Control.Release))
-	release_list := win.GetDlgItem(page, i32(Installer_Page_Control.Release_List))
-	nightly_text := win.GetDlgItem(page, i32(Installer_Page_Control.Nightly_Text))
-	path_check := win.GetDlgItem(page, i32(Installer_Page_Control.Path_Check))
-	license_check := win.GetDlgItem(page, i32(Installer_Page_Control.License_Check))
+refresh_installer_screen :: proc(screen: win.HWND) -> bool {
+	release := win.GetDlgItem(screen, i32(Installer_Screen_Control.Release))
+	release_list := win.GetDlgItem(screen, i32(Installer_Screen_Control.Release_List))
+	nightly_text := win.GetDlgItem(screen, i32(Installer_Screen_Control.Nightly_Text))
+	path_check := win.GetDlgItem(screen, i32(Installer_Screen_Control.Path_Check))
+	license_check := win.GetDlgItem(screen, i32(Installer_Screen_Control.License_Check))
 	has_releases := len(g_releases) > 0
 	release_list_enabled := has_releases && !g_nightly
 	add_path := g_add_path && !g_already_in_path
@@ -926,18 +926,28 @@ refresh_installer_page :: proc(page: win.HWND) -> bool {
 	return can_continue
 }
 
-show_installer_page :: proc() {
-	create_new_page(.Installer)
+show_installer_screen :: proc() {
+	create_new_screen(.Installer)
 	y: i32 = 12
-	create_control(g_page, 0, "STATIC", "Which version do you want to install?", 0, 32, y, 456, 20)
+	create_control(
+		g_screen,
+		0,
+		"STATIC",
+		"Which version do you want to install?",
+		0,
+		32,
+		y,
+		456,
+		20,
+	)
 	y += 23
 
 	if g_releases_fetched {
 		radio_style := win.WS_TABSTOP | win.WS_GROUP | win.BS_AUTORADIOBUTTON
 
 		release := create_control(
-			g_page,
-			i32(Installer_Page_Control.Release),
+			g_screen,
+			i32(Installer_Screen_Control.Release),
 			"BUTTON",
 			"&Release:",
 			radio_style,
@@ -948,8 +958,8 @@ show_installer_page :: proc() {
 		)
 
 		nightly := create_control(
-			g_page,
-			i32(Installer_Page_Control.Nightly),
+			g_screen,
+			i32(Installer_Screen_Control.Nightly),
 			"BUTTON",
 			"Latest ni&ghtly build:",
 			win.BS_AUTORADIOBUTTON,
@@ -962,8 +972,8 @@ show_installer_page :: proc() {
 		combo_style := win.WS_TABSTOP | win.WS_GROUP | win.WS_VSCROLL | win.CBS_DROPDOWNLIST
 
 		combo := create_control(
-			g_page,
-			i32(Installer_Page_Control.Release_List),
+			g_screen,
+			i32(Installer_Screen_Control.Release_List),
 			"COMBOBOX",
 			"",
 			combo_style,
@@ -974,8 +984,8 @@ show_installer_page :: proc() {
 		)
 
 		create_control(
-			g_page,
-			i32(Installer_Page_Control.Nightly_Text),
+			g_screen,
+			i32(Installer_Screen_Control.Nightly_Text),
 			"STATIC",
 			g_latest_nightly.version,
 			win.SS_CENTERIMAGE,
@@ -986,13 +996,13 @@ show_installer_page :: proc() {
 		)
 
 		for r, i in g_releases {
-			label := i == 0 ? page_tprintf("%s (latest)", r.tag) : r.tag
+			label := i == 0 ? screen_tprintf("%s (latest)", r.tag) : r.tag
 
 			win.SendMessageW(
 				combo,
 				win.CB_ADDSTRING,
 				0,
-				transmute(win.LPARAM)page_temp_wstring(label),
+				transmute(win.LPARAM)screen_temp_wstring(label),
 			)
 		}
 
@@ -1000,7 +1010,7 @@ show_installer_page :: proc() {
 		win.SendMessageW(g_nightly ? nightly : release, win.BM_SETCHECK, win.BST_CHECKED, 0)
 	} else {
 		create_control(
-			g_page,
+			g_screen,
 			0,
 			"STATIC",
 			"Fetching latest release information.",
@@ -1011,16 +1021,16 @@ show_installer_page :: proc() {
 			20,
 		)
 
-		win.SetTimer(g_page, SPINNER_TIMER, 100, nil)
+		win.SetTimer(g_screen, SPINNER_TIMER, 100, nil)
 	}
 
 	y += 57
-	create_control(g_page, 0, "STATIC", "Install Odin to:", 0, 32, y, 456, 20)
+	create_control(g_screen, 0, "STATIC", "Install Odin to:", 0, 32, y, 456, 20)
 	edit_style := win.WS_TABSTOP | win.WS_BORDER | win.ES_AUTOHSCROLL
 
 	create_control(
-		g_page,
-		i32(Installer_Page_Control.Dir_Edit),
+		g_screen,
+		i32(Installer_Screen_Control.Dir_Edit),
 		"EDIT",
 		g_install_dir,
 		edit_style,
@@ -1031,8 +1041,8 @@ show_installer_page :: proc() {
 	)
 
 	create_control(
-		g_page,
-		i32(Installer_Page_Control.Browse),
+		g_screen,
+		i32(Installer_Screen_Control.Browse),
 		"BUTTON",
 		"B&rowse...",
 		win.WS_TABSTOP,
@@ -1047,8 +1057,8 @@ show_installer_page :: proc() {
 	check_style := win.WS_TABSTOP | win.BS_AUTOCHECKBOX
 
 	path_check := create_control(
-		g_page,
-		i32(Installer_Page_Control.Path_Check),
+		g_screen,
+		i32(Installer_Screen_Control.Path_Check),
 		"BUTTON",
 		path_text,
 		check_style,
@@ -1061,8 +1071,8 @@ show_installer_page :: proc() {
 	y += 24
 
 	sdk_check := create_control(
-		g_page,
-		i32(Installer_Page_Control.SDK_Check),
+		g_screen,
+		i32(Installer_Screen_Control.SDK_Check),
 		"BUTTON",
 		"Download the Windows &SDK and MSVC runtime libraries",
 		check_style,
@@ -1075,8 +1085,8 @@ show_installer_page :: proc() {
 	g_sdk_note_y = y + 22
 	y += 60
 	license_check := create_control(
-		g_page,
-		i32(Installer_Page_Control.License_Check),
+		g_screen,
+		i32(Installer_Screen_Control.License_Check),
 		"BUTTON",
 		"I &accept the",
 		check_style,
@@ -1090,17 +1100,17 @@ show_installer_page :: proc() {
 	win.SendMessageW(license_check, win.BCM_GETIDEALSIZE, 0, transmute(win.LPARAM)&check_size)
 	check_height := 20 * i32(g_dpi) / 96
 	win.SetWindowPos(license_check, nil, 0, 0, check_size.cx, check_height, win.SWP_NOMOVE)
-	hdc := win.GetDC(g_page)
+	hdc := win.GetDC(g_screen)
 	win.SelectObject(hdc, win.HGDIOBJ(g_font))
 	text_metrics: win.TEXTMETRICW
 	win.GetTextMetricsW(hdc, &text_metrics)
 	space_size: win.SIZE
 	win.GetTextExtentPoint32W(hdc, win.L(" "), 1, &space_size)
-	win.ReleaseDC(g_page, hdc)
+	win.ReleaseDC(g_screen, hdc)
 
 	license_link := create_control(
-		g_page,
-		i32(Installer_Page_Control.License_Link),
+		g_screen,
+		i32(Installer_Screen_Control.License_Link),
 		"SysLink",
 		"<a>Microsoft Visual Studio Build Tools license terms</a>",
 		win.WS_TABSTOP,
@@ -1116,7 +1126,7 @@ show_installer_page :: proc() {
 	link_height := text_metrics.tmHeight
 	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
 
-	add_disabled_tooltip(g_page, path_check, "Already in PATH.")
+	add_disabled_tooltip(g_screen, path_check, "Already in PATH.")
 	g_already_in_path = is_dir_in_path(g_install_dir)
 
 	win.SendMessageW(
@@ -1128,7 +1138,7 @@ show_installer_page :: proc() {
 
 	license_state: win.WPARAM = g_license_accepted ? win.BST_CHECKED : win.BST_UNCHECKED
 	win.SendMessageW(license_check, win.BM_SETCHECK, license_state, 0)
-	can_continue := refresh_installer_page(g_page)
+	can_continue := refresh_installer_screen(g_screen)
 
 	set_frame_state(
 		title = "This program installs the Odin Programming Language.",
@@ -1139,7 +1149,7 @@ show_installer_page :: proc() {
 	)
 }
 
-installer_page_proc :: proc "system" (
+installer_screen_proc :: proc "system" (
 	hwnd: win.HWND,
 	msg: win.UINT,
 	wparam: win.WPARAM,
@@ -1149,49 +1159,49 @@ installer_page_proc :: proc "system" (
 
 	switch msg {
 	case win.WM_COMMAND:
-		id := Installer_Page_Control(win.LOWORD(u32(wparam)))
+		id := Installer_Screen_Control(win.LOWORD(u32(wparam)))
 		code := win.HIWORD(u32(wparam))
 
 		#partial switch id {
 		case .Release_List:
 			if code == win.CBN_SELCHANGE {
-				combo := win.GetDlgItem(hwnd, i32(Installer_Page_Control.Release_List))
+				combo := win.GetDlgItem(hwnd, i32(Installer_Screen_Control.Release_List))
 				g_release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
 				g_nightly = false
 
 				win.CheckRadioButton(
 					hwnd,
-					i32(Installer_Page_Control.Release),
-					i32(Installer_Page_Control.Nightly),
-					i32(Installer_Page_Control.Release),
+					i32(Installer_Screen_Control.Release),
+					i32(Installer_Screen_Control.Nightly),
+					i32(Installer_Screen_Control.Release),
 				)
 
-				can_continue := refresh_installer_page(hwnd)
+				can_continue := refresh_installer_screen(hwnd)
 				win.EnableWindow(g_frame.next, win.BOOL(can_continue))
 			}
 		case .Release, .Nightly, .Path_Check, .SDK_Check, .License_Check:
 			if code == win.BN_CLICKED {
-				path_check := win.GetDlgItem(hwnd, i32(Installer_Page_Control.Path_Check))
+				path_check := win.GetDlgItem(hwnd, i32(Installer_Screen_Control.Path_Check))
 
 				if win.IsWindowEnabled(path_check) {
-					g_add_path = is_checked(hwnd, i32(Installer_Page_Control.Path_Check))
+					g_add_path = is_checked(hwnd, i32(Installer_Screen_Control.Path_Check))
 				}
 
-				g_nightly = is_checked(hwnd, i32(Installer_Page_Control.Nightly))
-				g_install_sdk = is_checked(hwnd, i32(Installer_Page_Control.SDK_Check))
-				g_license_accepted = is_checked(hwnd, i32(Installer_Page_Control.License_Check))
-				can_continue := refresh_installer_page(hwnd)
+				g_nightly = is_checked(hwnd, i32(Installer_Screen_Control.Nightly))
+				g_install_sdk = is_checked(hwnd, i32(Installer_Screen_Control.SDK_Check))
+				g_license_accepted = is_checked(hwnd, i32(Installer_Screen_Control.License_Check))
+				can_continue := refresh_installer_screen(hwnd)
 				win.EnableWindow(g_frame.next, win.BOOL(can_continue))
 			}
 		case .Dir_Edit:
 			if code == win.EN_CHANGE {
 				dir_buf: [win.MAX_PATH]u16
-				dir_edit_id := i32(Installer_Page_Control.Dir_Edit)
+				dir_edit_id := i32(Installer_Screen_Control.Dir_Edit)
 				win.GetDlgItemTextW(hwnd, dir_edit_id, &dir_buf[0], win.MAX_PATH)
 				dir := win.wstring_to_utf8(g_install_dir_buf[:], cstring16(&dir_buf[0]))
 				g_install_dir = strings.trim_right(strings.trim_space(dir), "\\/")
 				g_already_in_path = is_dir_in_path(g_install_dir)
-				refresh_installer_page(hwnd)
+				refresh_installer_screen(hwnd)
 			}
 		case .Browse:
 			if code == win.BN_CLICKED {
@@ -1210,7 +1220,7 @@ installer_page_proc :: proc "system" (
 					path: [win.MAX_PATH]u16
 
 					if win.SHGetPathFromIDListW(pidl, &path[0]) {
-						dir_edit_id := i32(Installer_Page_Control.Dir_Edit)
+						dir_edit_id := i32(Installer_Screen_Control.Dir_Edit)
 						win.SetDlgItemTextW(hwnd, dir_edit_id, cstring16(&path[0]))
 					}
 
@@ -1316,7 +1326,7 @@ installer_page_proc :: proc "system" (
 		}
 
 		start_install_worker()
-		show_installer_progress_page()
+		show_installer_progress_screen()
 		return 0
 
 	case WM_APP_CANCEL:
@@ -1324,18 +1334,18 @@ installer_page_proc :: proc "system" (
 		return 0
 
 	case WM_APP_REBUILD, WM_APP_RELEASE_LIST_FETCHED:
-		show_installer_page()
+		show_installer_screen()
 		return 0
 	}
 
 	return win.DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-refresh_updater_page :: proc(page: win.HWND) -> bool {
-	release := win.GetDlgItem(page, i32(Updater_Page_Control.Release))
-	release_list := win.GetDlgItem(page, i32(Updater_Page_Control.Release_List))
-	nightly_text := win.GetDlgItem(page, i32(Updater_Page_Control.Nightly_Text))
-	license_check := win.GetDlgItem(page, i32(Updater_Page_Control.License_Check))
+refresh_updater_screen :: proc(screen: win.HWND) -> bool {
+	release := win.GetDlgItem(screen, i32(Updater_Screen_Control.Release))
+	release_list := win.GetDlgItem(screen, i32(Updater_Screen_Control.Release_List))
+	nightly_text := win.GetDlgItem(screen, i32(Updater_Screen_Control.Nightly_Text))
+	license_check := win.GetDlgItem(screen, i32(Updater_Screen_Control.License_Check))
 	has_releases := len(g_releases) > 0
 	release_list_enabled := has_releases && !g_nightly
 	win.EnableWindow(release, win.BOOL(has_releases))
@@ -1355,15 +1365,15 @@ refresh_updater_page :: proc(page: win.HWND) -> bool {
 	return can_continue
 }
 
-show_updater_page :: proc() {
-	create_new_page(.Updater)
+show_updater_screen :: proc() {
+	create_new_screen(.Updater)
 	y: i32 = 12
 
 	create_control(
-		g_page,
+		g_screen,
 		0,
 		"STATIC",
-		page_tprintf("Current version: %s", g_current_version),
+		screen_tprintf("Current version: %s", g_current_version),
 		win.SS_ENDELLIPSIS,
 		32,
 		y,
@@ -1372,15 +1382,25 @@ show_updater_page :: proc() {
 	)
 
 	y += UPDATER_TEXT_HEIGHT
-	create_control(g_page, 0, "STATIC", "Which version do you want to switch to?", 0, 32, y, 456, 20)
+	create_control(
+		g_screen,
+		0,
+		"STATIC",
+		"Which version do you want to switch to?",
+		0,
+		32,
+		y,
+		456,
+		20,
+	)
 	y += 23
 
 	if g_releases_fetched {
 		radio_style := win.WS_TABSTOP | win.WS_GROUP | win.BS_AUTORADIOBUTTON
 
 		release := create_control(
-			g_page,
-			i32(Updater_Page_Control.Release),
+			g_screen,
+			i32(Updater_Screen_Control.Release),
 			"BUTTON",
 			"&Release:",
 			radio_style,
@@ -1391,8 +1411,8 @@ show_updater_page :: proc() {
 		)
 
 		nightly := create_control(
-			g_page,
-			i32(Updater_Page_Control.Nightly),
+			g_screen,
+			i32(Updater_Screen_Control.Nightly),
 			"BUTTON",
 			"Latest ni&ghtly build:",
 			win.BS_AUTORADIOBUTTON,
@@ -1405,8 +1425,8 @@ show_updater_page :: proc() {
 		combo_style := win.WS_TABSTOP | win.WS_GROUP | win.WS_VSCROLL | win.CBS_DROPDOWNLIST
 
 		combo := create_control(
-			g_page,
-			i32(Updater_Page_Control.Release_List),
+			g_screen,
+			i32(Updater_Screen_Control.Release_List),
 			"COMBOBOX",
 			"",
 			combo_style,
@@ -1417,8 +1437,8 @@ show_updater_page :: proc() {
 		)
 
 		create_control(
-			g_page,
-			i32(Updater_Page_Control.Nightly_Text),
+			g_screen,
+			i32(Updater_Screen_Control.Nightly_Text),
 			"STATIC",
 			g_latest_nightly.version,
 			win.SS_CENTERIMAGE,
@@ -1429,13 +1449,13 @@ show_updater_page :: proc() {
 		)
 
 		for r, i in g_releases {
-			label := i == 0 ? page_tprintf("%s (latest)", r.tag) : r.tag
+			label := i == 0 ? screen_tprintf("%s (latest)", r.tag) : r.tag
 
 			win.SendMessageW(
 				combo,
 				win.CB_ADDSTRING,
 				0,
-				transmute(win.LPARAM)page_temp_wstring(label),
+				transmute(win.LPARAM)screen_temp_wstring(label),
 			)
 		}
 
@@ -1443,7 +1463,7 @@ show_updater_page :: proc() {
 		win.SendMessageW(g_nightly ? nightly : release, win.BM_SETCHECK, win.BST_CHECKED, 0)
 	} else {
 		create_control(
-			g_page,
+			g_screen,
 			0,
 			"STATIC",
 			"Fetching latest release information.",
@@ -1454,15 +1474,15 @@ show_updater_page :: proc() {
 			20,
 		)
 
-		win.SetTimer(g_page, SPINNER_TIMER, 100, nil)
+		win.SetTimer(g_screen, SPINNER_TIMER, 100, nil)
 	}
 
 	y += 57
 	check_style := win.WS_TABSTOP | win.BS_AUTOCHECKBOX
 
 	sdk_check := create_control(
-		g_page,
-		i32(Updater_Page_Control.SDK_Check),
+		g_screen,
+		i32(Updater_Screen_Control.SDK_Check),
 		"BUTTON",
 		"Reinstall the Windows &SDK and MSVC runtime libraries",
 		check_style,
@@ -1474,8 +1494,8 @@ show_updater_page :: proc() {
 
 	y += 24
 	license_check := create_control(
-		g_page,
-		i32(Updater_Page_Control.License_Check),
+		g_screen,
+		i32(Updater_Screen_Control.License_Check),
 		"BUTTON",
 		"I &accept the",
 		check_style,
@@ -1489,17 +1509,17 @@ show_updater_page :: proc() {
 	win.SendMessageW(license_check, win.BCM_GETIDEALSIZE, 0, transmute(win.LPARAM)&check_size)
 	check_height := 20 * i32(g_dpi) / 96
 	win.SetWindowPos(license_check, nil, 0, 0, check_size.cx, check_height, win.SWP_NOMOVE)
-	hdc := win.GetDC(g_page)
+	hdc := win.GetDC(g_screen)
 	win.SelectObject(hdc, win.HGDIOBJ(g_font))
 	text_metrics: win.TEXTMETRICW
 	win.GetTextMetricsW(hdc, &text_metrics)
 	space_size: win.SIZE
 	win.GetTextExtentPoint32W(hdc, win.L(" "), 1, &space_size)
-	win.ReleaseDC(g_page, hdc)
+	win.ReleaseDC(g_screen, hdc)
 
 	license_link := create_control(
-		g_page,
-		i32(Updater_Page_Control.License_Link),
+		g_screen,
+		i32(Updater_Screen_Control.License_Link),
 		"SysLink",
 		"<a>Microsoft Visual Studio Build Tools license terms</a>",
 		win.WS_TABSTOP,
@@ -1527,7 +1547,7 @@ show_updater_page :: proc() {
 
 	UPDATER_NOTE_GAP :: 36
 	create_control(
-		g_page,
+		g_screen,
 		0,
 		"STATIC",
 		"Note: All files from the previous Odin version will be replaced.",
@@ -1539,7 +1559,7 @@ show_updater_page :: proc() {
 		g_italic_font,
 	)
 
-	can_continue := refresh_updater_page(g_page)
+	can_continue := refresh_updater_screen(g_screen)
 
 	set_frame_state(
 		title = "This program updates the Odin Programming Language.",
@@ -1550,7 +1570,7 @@ show_updater_page :: proc() {
 	)
 }
 
-updater_page_proc :: proc "system" (
+updater_screen_proc :: proc "system" (
 	hwnd: win.HWND,
 	msg: win.UINT,
 	wparam: win.WPARAM,
@@ -1561,32 +1581,32 @@ updater_page_proc :: proc "system" (
 
 	switch msg {
 	case win.WM_COMMAND:
-		id := Updater_Page_Control(win.LOWORD(u32(wparam)))
+		id := Updater_Screen_Control(win.LOWORD(u32(wparam)))
 		code := win.HIWORD(u32(wparam))
 
 		#partial switch id {
 		case .Release_List:
 			if code == win.CBN_SELCHANGE {
-				combo := win.GetDlgItem(hwnd, i32(Updater_Page_Control.Release_List))
+				combo := win.GetDlgItem(hwnd, i32(Updater_Screen_Control.Release_List))
 				g_release_index = int(win.SendMessageW(combo, win.CB_GETCURSEL, 0, 0))
 				g_nightly = false
 
 				win.CheckRadioButton(
 					hwnd,
-					i32(Updater_Page_Control.Release),
-					i32(Updater_Page_Control.Nightly),
-					i32(Updater_Page_Control.Release),
+					i32(Updater_Screen_Control.Release),
+					i32(Updater_Screen_Control.Nightly),
+					i32(Updater_Screen_Control.Release),
 				)
 
-				can_continue := refresh_updater_page(hwnd)
+				can_continue := refresh_updater_screen(hwnd)
 				win.EnableWindow(g_frame.next, win.BOOL(can_continue))
 			}
 		case .Release, .Nightly, .SDK_Check, .License_Check:
 			if code == win.BN_CLICKED {
-				g_nightly = is_checked(hwnd, i32(Updater_Page_Control.Nightly))
-				g_install_sdk = is_checked(hwnd, i32(Updater_Page_Control.SDK_Check))
-				g_license_accepted = is_checked(hwnd, i32(Updater_Page_Control.License_Check))
-				can_continue := refresh_updater_page(hwnd)
+				g_nightly = is_checked(hwnd, i32(Updater_Screen_Control.Nightly))
+				g_install_sdk = is_checked(hwnd, i32(Updater_Screen_Control.SDK_Check))
+				g_license_accepted = is_checked(hwnd, i32(Updater_Screen_Control.License_Check))
+				can_continue := refresh_updater_screen(hwnd)
 				win.EnableWindow(g_frame.next, win.BOOL(can_continue))
 			}
 		}
@@ -1628,7 +1648,7 @@ updater_page_proc :: proc "system" (
 
 	case WM_APP_NEXT:
 		start_install_worker()
-		show_updater_progress_page()
+		show_updater_progress_screen()
 		return 0
 
 	case WM_APP_CANCEL:
@@ -1636,7 +1656,7 @@ updater_page_proc :: proc "system" (
 		return 0
 
 	case WM_APP_REBUILD, WM_APP_RELEASE_LIST_FETCHED:
-		show_updater_page()
+		show_updater_screen()
 		return 0
 	}
 
@@ -1670,12 +1690,12 @@ cancel_install_worker :: proc() -> bool {
 	return cancelled
 }
 
-show_installer_progress_page :: proc() {
-	create_new_page(.Installer_Progress)
+show_installer_progress_screen :: proc() {
+	create_new_screen(.Installer_Progress)
 	bar_y := progress_status_y() + 26
 
 	progress_bar := create_control(
-		g_page,
+		g_screen,
 		PROGRESS_ID,
 		"msctls_progress32",
 		"",
@@ -1698,7 +1718,7 @@ show_installer_progress_page :: proc() {
 	)
 }
 
-installer_progress_page_proc :: proc "system" (
+installer_progress_screen_proc :: proc "system" (
 	hwnd: win.HWND,
 	msg: win.UINT,
 	wparam: win.WPARAM,
@@ -1730,30 +1750,30 @@ installer_progress_page_proc :: proc "system" (
 		return 0
 
 	case WM_APP_INSTALL_FINISHED:
-		show_installer_finished_page(wparam == 1, false)
+		show_installer_finished_screen(wparam == 1, false)
 		return 0
 
 	case WM_APP_CANCEL:
 		if cancel_install_worker() {
-			show_installer_finished_page(false, true)
+			show_installer_finished_screen(false, true)
 		}
 
 		return 0
 
 	case WM_APP_REBUILD:
-		show_installer_progress_page()
+		show_installer_progress_screen()
 		return 0
 	}
 
 	return win.DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-show_updater_progress_page :: proc() {
-	create_new_page(.Updater_Progress)
+show_updater_progress_screen :: proc() {
+	create_new_screen(.Updater_Progress)
 	bar_y := progress_status_y() + 26
 
 	progress_bar := create_control(
-		g_page,
+		g_screen,
 		PROGRESS_ID,
 		"msctls_progress32",
 		"",
@@ -1776,7 +1796,7 @@ show_updater_progress_page :: proc() {
 	)
 }
 
-updater_progress_page_proc :: proc "system" (
+updater_progress_screen_proc :: proc "system" (
 	hwnd: win.HWND,
 	msg: win.UINT,
 	wparam: win.WPARAM,
@@ -1808,18 +1828,18 @@ updater_progress_page_proc :: proc "system" (
 		return 0
 
 	case WM_APP_INSTALL_FINISHED:
-		show_updater_finished_page(wparam == 1, false)
+		show_updater_finished_screen(wparam == 1, false)
 		return 0
 
 	case WM_APP_CANCEL:
 		if cancel_install_worker() {
-			show_updater_finished_page(false, true)
+			show_updater_finished_screen(false, true)
 		}
 
 		return 0
 
 	case WM_APP_REBUILD:
-		show_updater_progress_page()
+		show_updater_progress_screen()
 		return 0
 	}
 
@@ -1829,9 +1849,9 @@ updater_progress_page_proc :: proc "system" (
 progress_status_y :: proc() -> i32 {
 	rows: i32 = g_install_sdk ? 4 : 2
 	checklist_bottom := PANEL_Y + rows * CHECK_ROW_HEIGHT
-	page_height := g_client_height - 50 - BODY_Y
+	screen_height := g_client_height - 50 - BODY_Y
 	PROGRESS_BLOCK_HEIGHT :: 46
-	return checklist_bottom + (page_height - checklist_bottom - PROGRESS_BLOCK_HEIGHT) / 2
+	return checklist_bottom + (screen_height - checklist_bottom - PROGRESS_BLOCK_HEIGHT) / 2
 }
 
 paint_progress_panel :: proc(hdc: win.HDC) {
@@ -1931,12 +1951,12 @@ apply_progress :: proc(progress_bar: win.HWND) {
 	}
 }
 
-show_installer_finished_page :: proc(ok: bool, cancelled: bool) {
-	create_new_page(.Installer_Finished)
+show_installer_finished_screen :: proc(ok: bool, cancelled: bool) {
+	create_new_screen(.Installer_Finished)
 	g_finished_ok = ok
 	g_finished_cancelled = cancelled
 	title := "Something went wrong."
-	text := page_tprintf("The installation did not complete.\n\n%s", g_error)
+	text := screen_tprintf("The installation did not complete.\n\n%s", g_error)
 
 	if cancelled {
 		title = "The installation was cancelled."
@@ -1948,12 +1968,12 @@ show_installer_finished_page :: proc(ok: bool, cancelled: bool) {
 	}
 
 	if ok {
-		updater_note := page_tprintf("To update Odin, run %s\\%s", g_install_dir, UPDATER_EXE)
+		updater_note := screen_tprintf("To update Odin, run %s\\%s", g_install_dir, UPDATER_EXE)
 		note_height := text_height(updater_note, g_italic_font, 456)
 		note_y := g_client_height - 50 - BODY_Y - 10 - note_height
 
 		create_control(
-			g_page,
+			g_screen,
 			0,
 			"STATIC",
 			updater_note,
@@ -1966,13 +1986,13 @@ show_installer_finished_page :: proc(ok: bool, cancelled: bool) {
 		)
 	} else {
 		error_height := g_client_height - 122
-		create_control(g_page, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
+		create_control(g_screen, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
 	}
 
 	set_frame_state(title = title, next_text = "&Finish", next_enabled = true)
 }
 
-installer_finished_page_proc :: proc "system" (
+installer_finished_screen_proc :: proc "system" (
 	hwnd: win.HWND,
 	msg: win.UINT,
 	wparam: win.WPARAM,
@@ -1997,19 +2017,19 @@ installer_finished_page_proc :: proc "system" (
 		return 0
 
 	case WM_APP_REBUILD:
-		show_installer_finished_page(g_finished_ok, g_finished_cancelled)
+		show_installer_finished_screen(g_finished_ok, g_finished_cancelled)
 		return 0
 	}
 
 	return win.DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-show_updater_finished_page :: proc(ok: bool, cancelled: bool) {
-	create_new_page(.Updater_Finished)
+show_updater_finished_screen :: proc(ok: bool, cancelled: bool) {
+	create_new_screen(.Updater_Finished)
 	g_finished_ok = ok
 	g_finished_cancelled = cancelled
 	title := "Something went wrong."
-	text := page_tprintf("The update did not complete.\n\n%s", g_error)
+	text := screen_tprintf("The update did not complete.\n\n%s", g_error)
 
 	if cancelled {
 		title = "The update was cancelled."
@@ -2022,13 +2042,13 @@ show_updater_finished_page :: proc(ok: bool, cancelled: bool) {
 
 	if !ok {
 		error_height := g_client_height - 122
-		create_control(g_page, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
+		create_control(g_screen, 0, "STATIC", text, win.SS_EDITCONTROL, 32, 18, 456, error_height)
 	}
 
 	set_frame_state(title = title, next_text = "&Finish", next_enabled = true)
 }
 
-updater_finished_page_proc :: proc "system" (
+updater_finished_screen_proc :: proc "system" (
 	hwnd: win.HWND,
 	msg: win.UINT,
 	wparam: win.WPARAM,
@@ -2053,7 +2073,7 @@ updater_finished_page_proc :: proc "system" (
 		return 0
 
 	case WM_APP_REBUILD:
-		show_updater_finished_page(g_finished_ok, g_finished_cancelled)
+		show_updater_finished_screen(g_finished_ok, g_finished_cancelled)
 		return 0
 	}
 
@@ -3789,7 +3809,7 @@ delete_tree :: proc(path: string) {
 	win.SHFileOperationW(&op)
 }
 
-Page :: enum {
+Screen :: enum {
 	Installer,
 	Updater,
 	Installer_Progress,
@@ -3837,7 +3857,7 @@ Frame_Control :: enum i32 {
 	Back = 3,
 }
 
-Installer_Page_Control :: enum i32 {
+Installer_Screen_Control :: enum i32 {
 	Release = 10,
 	Nightly,
 	Release_List,
@@ -3850,7 +3870,7 @@ Installer_Page_Control :: enum i32 {
 	License_Link,
 }
 
-Updater_Page_Control :: enum i32 {
+Updater_Screen_Control :: enum i32 {
 	Release = 10,
 	Nightly,
 	Release_List,
