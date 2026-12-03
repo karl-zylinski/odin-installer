@@ -103,6 +103,7 @@ Global_State :: struct {
 	already_in_path: bool,
 	path_added: bool,
 	msvc_found: bool,
+	sdk_installed: bool,
 	sdk_note_y: i32,
 	install_sdk: bool,
 	license_accepted: bool,
@@ -190,6 +191,13 @@ main :: proc() {
 
 			if strings.has_prefix(first_line, "version\t") {
 				g.current_version = strings.clone(first_line[len("version\t"):], context.allocator)
+			}
+
+			for line in head_lines {
+				if strings.has_prefix(line, "msvc\t") {
+					g.sdk_installed = true
+					break
+				}
 			}
 		}
 	}
@@ -1360,12 +1368,17 @@ show_updater_screen :: proc() {
 	create_version_picker(y)
 	y += 57
 	check_style := win.WS_TABSTOP | win.BS_AUTOCHECKBOX
+	sdk_text := "Download the Windows &SDK and MSVC runtime libraries"
+
+	if g.sdk_installed {
+		sdk_text = "Reinstall the Windows &SDK and MSVC runtime libraries"
+	}
 
 	sdk_check := create_control(
 		g.screen,
 		i32(Options_Control.SDK_Check),
 		"BUTTON",
-		"Reinstall the Windows &SDK and MSVC runtime libraries",
+		sdk_text,
 		check_style,
 		CONTENT_X,
 		y,
@@ -1675,14 +1688,20 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 		paint_row(mem_dc, 1, .Finish, finish_label)
 	}
 
-	status_top := scale(status_y - PANEL_Y)
-	status_bottom := scale(status_y - PANEL_Y + 20)
-	status_rect := win.RECT{0, status_top, panel_width, status_bottom}
-	text_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00008000 | 0x00000800)
 	win.SelectObject(mem_dc, win.HGDIOBJ(g.font))
 	win.SetTextColor(mem_dc, win.GetSysColor(win.COLOR_BTNTEXT))
 	status_buf: [1024]u16
 	status_w := win.utf8_to_wstring(status_buf[:], g.progress_status)
+	text_metrics: win.TEXTMETRICW
+	win.GetTextMetricsW(mem_dc, &text_metrics)
+	line_height := text_metrics.tmHeight
+	measure_rect := win.RECT{0, 0, panel_width, 0}
+	measure_format := win.DrawTextFormat(0x00000400 | 0x00000010 | 0x00000800)
+	win.DrawTextW(mem_dc, status_w, -1, &measure_rect, measure_format)
+	status_height := min(measure_rect.bottom, 2 * line_height)
+	status_bottom := scale(status_y - PANEL_Y) + (scale(20) + line_height) / 2
+	status_rect := win.RECT{0, status_bottom - status_height, panel_width, status_bottom}
+	text_format := win.DrawTextFormat(0x00000010 | 0x00002000 | 0x00008000 | 0x00000800)
 	win.DrawTextW(mem_dc, status_w, -1, &status_rect, text_format)
 
 	win.BitBlt(
@@ -3290,10 +3309,7 @@ is_dir_in_path :: proc(dir: string) -> bool {
 	}
 
 	dir_id, dir_exists := dir_identity(dir)
-
-	if !dir_exists {
-		return false
-	}
+	dir_name := strings.trim_right(dir, "\\/")
 
 	Path_Value :: struct {
 		key: win.HKEY,
@@ -3316,6 +3332,16 @@ is_dir_in_path :: proc(dir: string) -> bool {
 			entry_path := strings.trim(entry, " \"")
 
 			if entry_path == "" {
+				continue
+			}
+
+			entry_name := strings.trim_right(entry_path, "\\/")
+
+			if strings.equal_fold(entry_name, dir_name) {
+				return true
+			}
+
+			if !dir_exists {
 				continue
 			}
 
