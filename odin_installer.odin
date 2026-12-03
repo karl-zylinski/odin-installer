@@ -159,10 +159,7 @@ main :: proc() {
 	win.InitCommonControlsEx(&icc)
 	win.CoInitializeEx(nil, .APARTMENTTHREADED)
 
-	installer_exe_buf: [win.MAX_PATH]u16
-	installer_exe_len := win.GetModuleFileNameW(nil, &installer_exe_buf[0], win.MAX_PATH)
-	installer_exe_w := installer_exe_buf[:installer_exe_len]
-	g.installer_exe_path, _ = win.utf16_to_utf8(installer_exe_w, context.allocator)
+	g.installer_exe_path, _ = os.get_executable_path(context.allocator)
 	installer_dir := g.installer_exe_path[:strings.last_index_byte(g.installer_exe_path, '\\')]
 
 	// If we find the file with name MANIFEST_FILE next to the exe, then we assume that we are
@@ -1285,7 +1282,22 @@ installer_screen_proc :: proc "system" (
 			return 0
 		}
 
-		if !is_dir_empty(g.install_dir) {
+		install_dir_empty := true
+		install_dir_handle, install_dir_err := os.open(g.install_dir)
+
+		if install_dir_err == nil {
+			it := os.read_directory_iterator_create(install_dir_handle)
+
+			for _ in os.read_directory_iterator(&it) {
+				install_dir_empty = false
+				break
+			}
+
+			os.read_directory_iterator_destroy(&it)
+			os.close(install_dir_handle)
+		}
+
+		if !install_dir_empty {
 			updater_path := fmt.tprintf("%s\\%s", g.install_dir, UPDATER_EXE)
 			has_updater := os.exists(updater_path)
 			message := fmt.tprintf("%s must be an empty folder.", g.install_dir)
@@ -2160,18 +2172,14 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 	manifest_path := fmt.tprintf("%s\\%s", g.install_dir, MANIFEST_FILE)
 
 	install: {
-		install_dir_w := win.utf8_to_wstring(g.install_dir, context.temp_allocator)
-		win.SHCreateDirectoryExW(nil, install_dir_w, nil)
-
-		if !os.exists(g.install_dir) {
+		if os.make_directory_all(g.install_dir) != nil {
 			set_error("Could not create install folder %s.", g.install_dir)
 			break install
 		}
 
-		delete_tree(temp_dir)
-		staging_odin_w := win.utf8_to_wstring(staging_odin, context.temp_allocator)
+		os.remove_all(temp_dir)
 
-		if win.SHCreateDirectoryExW(nil, staging_odin_w, nil) != 0 {
+		if os.make_directory_all(staging_odin) != nil {
 			set_error("Could not create temporary folder %s.", staging_odin)
 			break install
 		}
@@ -2251,9 +2259,8 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 		if g.install_sdk {
 			set_step(.MSVC)
 			extracted_sdk := fmt.tprintf("%s\\sdk-extracted", temp_dir)
-			extracted_sdk_w := win.utf8_to_wstring(extracted_sdk, context.temp_allocator)
 
-			if win.SHCreateDirectoryExW(nil, extracted_sdk_w, nil) != 0 {
+			if os.make_directory_all(extracted_sdk) != nil {
 				set_error("Could not create temporary folder %s.", extracted_sdk)
 				break install
 			}
@@ -2616,10 +2623,8 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				win.DeleteFileW(win.utf8_to_wstring(extracted_msi, context.temp_allocator))
 			}
 
-			vc_tools_pattern := fmt.tprintf("%s\\VC\\Tools\\MSVC\\*", extracted_sdk)
-			vc_version := newest_dir_name(vc_tools_pattern)
-			sdk_lib_pattern := fmt.tprintf("%s\\Windows Kits\\10\\Lib\\*", extracted_sdk)
-			sdk_version := newest_dir_name(sdk_lib_pattern)
+			vc_version := newest_dir_name(fmt.tprintf("%s\\VC\\Tools\\MSVC", extracted_sdk))
+			sdk_version := newest_dir_name(fmt.tprintf("%s\\Windows Kits\\10\\Lib", extracted_sdk))
 
 			if vc_version == "" || sdk_version == "" {
 				set_error("The extracted Windows SDK or MSVC libraries are incomplete.")
@@ -2652,8 +2657,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				src := fmt.tprintf("%s\\%s", extracted_sdk, msvc_path)
 				dst := fmt.tprintf("%s\\%s", staging_sdk, msvc_path)
 				dst_parent := dst[:strings.last_index_byte(dst, '\\')]
-				dst_parent_w := win.utf8_to_wstring(dst_parent, context.temp_allocator)
-				win.SHCreateDirectoryExW(nil, dst_parent_w, nil)
+				os.make_directory_all(dst_parent)
 				src_w := win.utf8_to_wstring(src, context.temp_allocator)
 				dst_w := win.utf8_to_wstring(dst, context.temp_allocator)
 
@@ -2667,8 +2671,8 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 				}
 			}
 
-			delete_tree(fmt.tprintf("%s\\%s\\lib\\x64\\store", staging_sdk, vc_tools))
-			delete_tree(fmt.tprintf("%s\\%s\\lib\\x64\\uwp", staging_sdk, vc_tools))
+			os.remove_all(fmt.tprintf("%s\\%s\\lib\\x64\\store", staging_sdk, vc_tools))
+			os.remove_all(fmt.tprintf("%s\\%s\\lib\\x64\\uwp", staging_sdk, vc_tools))
 		}
 
 		set_step(.Finish)
@@ -2770,45 +2774,24 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 			for len(stack) > 0 {
 				dir := pop(&stack)
-				pattern := fmt.tprintf("%s\\*", dir)
-				find_data: win.WIN32_FIND_DATAW
-				pattern_w := win.utf8_to_wstring(pattern, context.temp_allocator)
-				find := win.FindFirstFileW(pattern_w, &find_data)
+				entries, _ := os.read_all_directory_by_path(dir, context.temp_allocator)
 
-				if find == win.INVALID_HANDLE_VALUE {
-					continue
-				}
+				for entry in entries {
+					path := fmt.tprintf("%s\\%s", dir, entry.name)
+					rel := path[len(root.src) + 1:]
 
-				for {
-					name, _ := win.wstring_to_utf8(
-						cstring16(&find_data.cFileName[0]),
-						-1,
-						context.temp_allocator,
-					)
-
-					if name != "." && name != ".." {
-						path := fmt.tprintf("%s\\%s", dir, name)
-						rel := path[len(root.src) + 1:]
-
-						if (find_data.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY) != 0 {
-							append(&stack, path)
-						} else {
-							move := Move {
-								src = path,
-								dst = fmt.tprintf("%s\\%s", root.dst, rel),
-								manifest_line = fmt.tprintf("%s%s", root.prefix, rel),
-							}
-
-							append(&moves, move)
+					if entry.type == .Directory {
+						append(&stack, path)
+					} else {
+						move := Move {
+							src = path,
+							dst = fmt.tprintf("%s\\%s", root.dst, rel),
+							manifest_line = fmt.tprintf("%s%s", root.prefix, rel),
 						}
-					}
 
-					if !win.FindNextFileW(find, &find_data) {
-						break
+						append(&moves, move)
 					}
 				}
-
-				win.FindClose(find)
 			}
 		}
 
@@ -2822,8 +2805,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			parent := move.dst[:strings.last_index_byte(move.dst, '\\')]
 
 			if parent != last_parent {
-				parent_w := win.utf8_to_wstring(parent, context.temp_allocator)
-				win.SHCreateDirectoryExW(nil, parent_w, nil)
+				os.make_directory_all(parent)
 				last_parent = parent
 			}
 
@@ -2930,7 +2912,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 	set_status("Cleaning up...")
 	set_marquee(true)
-	delete_tree(temp_dir)
+	os.remove_all(temp_dir)
 	set_marquee(false)
 
 	win.PostMessageW(g.hwnd, WM_APP_INSTALL_FINISHED, ok ? 1 : 0, 0)
@@ -3298,23 +3280,11 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 	}
 
 	has_version_dir :: proc(dir_name: string) -> bool {
-		wildcard_name := strings.concatenate({dir_name, "*"}, context.temp_allocator)
-		find_data: win.WIN32_FIND_DATAW
-		wildcard_w := win.utf8_to_wstring(wildcard_name, context.temp_allocator)
-		handle := win.FindFirstFileW(wildcard_w, &find_data)
+		entries, _ := os.read_all_directory_by_path(dir_name, context.temp_allocator)
 
-		if handle == win.INVALID_HANDLE_VALUE {
-			return false
-		}
-
-		found := false
-
-		for {
-			is_dir := find_data.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY != 0
-			file_name_w := cstring16(&find_data.cFileName[0])
-			file_name, _ := win.wstring_to_utf8(file_name_w, -1, context.temp_allocator)
-			parts := strings.split(file_name, ".", context.temp_allocator)
-			is_version := is_dir && len(parts) == 4
+		for entry in entries {
+			parts := strings.split(entry.name, ".", context.temp_allocator)
+			is_version := entry.type == .Directory && len(parts) == 4
 
 			for part in parts {
 				_, number_ok := strconv.parse_int(part)
@@ -3325,16 +3295,11 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 			}
 
 			if is_version {
-				found = true
-			}
-
-			if !win.FindNextFileW(handle, &find_data) {
-				break
+				return true
 			}
 		}
 
-		win.FindClose(handle)
-		return found
+		return false
 	}
 
 	arena: runtime.Arena
@@ -3487,71 +3452,19 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 	return false
 }
 
-newest_dir_name :: proc(pattern: string) -> string {
-	find_data: win.WIN32_FIND_DATAW
-	pattern_w := win.utf8_to_wstring(pattern, context.temp_allocator)
-	find := win.FindFirstFileW(pattern_w, &find_data)
-
-	if find == win.INVALID_HANDLE_VALUE {
-		return ""
-	}
-
+newest_dir_name :: proc(dir: string) -> string {
+	entries, _ := os.read_all_directory_by_path(dir, context.temp_allocator)
 	newest := ""
 
-	for {
-		name, _ := win.wstring_to_utf8(
-			cstring16(&find_data.cFileName[0]),
-			-1,
-			context.temp_allocator,
-		)
-
-		is_dir := (find_data.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY) != 0
-		is_newer := is_dir && name > newest
-
-		if name == "." || name == ".." {
-			is_newer = false
-		}
+	for entry in entries {
+		is_newer := entry.type == .Directory && entry.name > newest
 
 		if is_newer {
-			newest = name
-		}
-
-		if !win.FindNextFileW(find, &find_data) {
-			break
+			newest = entry.name
 		}
 	}
 
-	win.FindClose(find)
 	return newest
-}
-
-is_dir_empty :: proc(dir: string) -> bool {
-	pattern := fmt.tprintf("%s\\*", dir)
-	find_data: win.WIN32_FIND_DATAW
-	find := win.FindFirstFileW(win.utf8_to_wstring(pattern, context.temp_allocator), &find_data)
-
-	if find == win.INVALID_HANDLE_VALUE {
-		return true
-	}
-
-	empty := true
-
-	for {
-		file_name := cstring16(&find_data.cFileName[0])
-		name, _ := win.wstring_to_utf8(file_name, -1, context.temp_allocator)
-
-		if name != "." && name != ".." {
-			empty = false
-			break
-		}
-
-		if !win.FindNextFileW(find, &find_data) {
-			break
-		}
-	}
-
-	win.FindClose(find)
-	return empty
 }
 
 is_dir_in_path :: proc(dir: string) -> bool {
@@ -3622,19 +3535,6 @@ is_dir_in_path :: proc(dir: string) -> bool {
 	}
 
 	return false
-}
-
-delete_tree :: proc(path: string) {
-	path_double_null := make([]u16, len(path) + 2, context.temp_allocator)
-	_ = win.utf8_to_wstring(path_double_null, path)
-
-	op := win.SHFILEOPSTRUCTW {
-		wFunc = win.FO_DELETE,
-		pFrom = cstring16(&path_double_null[0]),
-		fFlags = win.FOF_NO_UI,
-	}
-
-	win.SHFileOperationW(&op)
 }
 
 Screen :: enum {
