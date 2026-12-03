@@ -110,7 +110,6 @@ Global_State :: struct {
 	releases: []Release,
 	releases_fetched: bool,
 	latest_nightly: Nightly,
-	tooltip: win.HWND,
 	spinner_frame: int,
 	current_version: string,
 	client_height: i32,
@@ -734,46 +733,6 @@ create_control :: proc(
 	return hwnd
 }
 
-add_disabled_tooltip :: proc(screen: win.HWND, control: win.HWND, text: string) {
-	if g.tooltip == nil {
-		g.tooltip = win.CreateWindowExW(
-			win.WS_EX_TOPMOST,
-			win.TOOLTIPS_CLASS,
-			nil,
-			win.WS_POPUP | win.TTS_ALWAYSTIP,
-			win.CW_USEDEFAULT,
-			win.CW_USEDEFAULT,
-			win.CW_USEDEFAULT,
-			win.CW_USEDEFAULT,
-			screen,
-			nil,
-			g.instance,
-			nil,
-		)
-
-		max_width := scale(400)
-		win.SendMessageW(g.tooltip, win.TTM_SETMAXTIPWIDTH, 0, win.LPARAM(max_width))
-	}
-
-	rect: win.RECT
-	win.GetWindowRect(control, &rect)
-	top_left := win.POINT{rect.left, rect.top}
-	bottom_right := win.POINT{rect.right, rect.bottom}
-	win.ScreenToClient(screen, &top_left)
-	win.ScreenToClient(screen, &bottom_right)
-
-	info := win.TOOLINFOW {
-		cbSize = size_of(win.TOOLINFOW),
-		uFlags = win.TTF_SUBCLASS,
-		hwnd = screen,
-		uId = win.UINT_PTR(uintptr(control)),
-		rect = win.RECT{top_left.x, top_left.y, bottom_right.x, bottom_right.y},
-		lpszText = win.LPWSTR(rawptr(screen_temp_wstring(text))),
-	}
-
-	win.SendMessageW(g.tooltip, win.TTM_ADDTOOLW, 0, transmute(win.LPARAM)&info)
-}
-
 is_checked :: proc(screen: win.HWND, id: i32) -> bool {
 	return win.SendMessageW(win.GetDlgItem(screen, id), win.BM_GETCHECK, 0, 0) == win.BST_CHECKED
 }
@@ -788,8 +747,6 @@ screen_temp_wstring :: proc(s: string) -> win.wstring {
 
 create_new_screen :: proc(new_screen: Screen) {
 	free_all(g.screen_allocator)
-	win.DestroyWindow(g.tooltip)
-	g.tooltip = nil
 	win.DestroyWindow(g.screen)
 
 	g.screen = win.CreateWindowExW(
@@ -1029,6 +986,32 @@ show_installer_screen :: proc() {
 		20,
 	)
 
+	path_tooltip := win.CreateWindowExW(
+		win.WS_EX_TOPMOST,
+		win.TOOLTIPS_CLASS,
+		nil,
+		win.WS_POPUP | win.TTS_ALWAYSTIP,
+		win.CW_USEDEFAULT,
+		win.CW_USEDEFAULT,
+		win.CW_USEDEFAULT,
+		win.CW_USEDEFAULT,
+		g.screen,
+		nil,
+		g.instance,
+		nil,
+	)
+
+	path_tool := win.TOOLINFOW {
+		cbSize = size_of(win.TOOLINFOW),
+		uFlags = win.TTF_SUBCLASS,
+		hwnd = g.screen,
+		uId = win.UINT_PTR(uintptr(path_check)),
+		rect = {scale(32), scale(y), scale(32) + scale(456), scale(y) + scale(20)},
+		lpszText = win.LPWSTR(rawptr(screen_temp_wstring("Already in PATH."))),
+	}
+
+	win.SendMessageW(path_tooltip, win.TTM_ADDTOOLW, 0, transmute(win.LPARAM)&path_tool)
+
 	y += 24
 
 	sdk_check := create_control(
@@ -1087,7 +1070,6 @@ show_installer_screen :: proc() {
 	link_height := text_metrics.tmHeight
 	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
 
-	add_disabled_tooltip(g.screen, path_check, "Already in PATH.")
 	g.already_in_path = is_dir_in_path(g.install_dir)
 
 	win.SendMessageW(
