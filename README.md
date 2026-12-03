@@ -7,7 +7,7 @@
 - Can download the MSVC + WinSDK dependencies, making any kind of Visual Studio install redundant.
 - Copies itself into the installation folder, when run from there it acts as an updater.
 
-### [Download latest release](https://github.com/karl-zylinski/odin-installer/releases/latest/download/odin-installer.exe)
+### [Download the latest installer](https://github.com/karl-zylinski/odin-installer/releases/latest/download/odin-installer.exe)
 
 
 ## Release build command
