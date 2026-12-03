@@ -91,6 +91,7 @@ Global_State :: struct {
 	error: string,
 	is_updater: bool,
 	installer_exe_path: string,
+	system_dir: string,
 	install_dir_buf: [win.MAX_PATH * 4]u8,
 	error_buf: [2048]u8,
 	screen_arena: runtime.Arena,
@@ -129,8 +130,8 @@ main :: proc() {
 	system_dir_buf: [win.MAX_PATH]u16
 	win.GetSystemDirectoryW(&system_dir_buf[0], win.MAX_PATH)
 	system_dir_w := cstring16(&system_dir_buf[0])
-	system_dir, _ := win.wstring_to_utf8(system_dir_w, -1, context.temp_allocator)
-	shell32_path := fmt.tprintf("%s\\shell32.dll", system_dir)
+	g.system_dir, _ = win.wstring_to_utf8(system_dir_w, -1, context.allocator)
+	shell32_path := fmt.tprintf("%s\\shell32.dll", g.system_dir)
 
 	common_controls_context := win.ACTCTXW {
 		Size = size_of(win.ACTCTXW),
@@ -737,6 +738,11 @@ is_checked :: proc(screen: win.HWND, id: i32) -> bool {
 	return win.SendMessageW(win.GetDlgItem(screen, id), win.BM_GETCHECK, 0, 0) == win.BST_CHECKED
 }
 
+set_checked :: proc(control: win.HWND, checked: bool) {
+	state: win.WPARAM = checked ? win.BST_CHECKED : win.BST_UNCHECKED
+	win.SendMessageW(control, win.BM_SETCHECK, state, 0)
+}
+
 screen_tprintf :: proc(format: string, args: ..any) -> string {
 	return fmt.aprintf(format, ..args, allocator = g.screen_allocator)
 }
@@ -824,12 +830,11 @@ refresh_installer_screen :: proc(screen: win.HWND) -> bool {
 	has_releases := len(g.releases) > 0
 	release_list_enabled := has_releases && !g.nightly
 	add_path := g.add_path && !g.already_in_path
-	path_state: win.WPARAM = add_path ? win.BST_CHECKED : win.BST_UNCHECKED
 	win.EnableWindow(release, win.BOOL(has_releases))
 	win.EnableWindow(release_list, win.BOOL(release_list_enabled))
 	win.EnableWindow(nightly_text, win.BOOL(g.nightly))
 	win.EnableWindow(path_check, win.BOOL(!g.already_in_path))
-	win.SendMessageW(path_check, win.BM_SETCHECK, path_state, 0)
+	set_checked(path_check, add_path)
 	win.EnableWindow(license_check, win.BOOL(g.install_sdk))
 	can_continue := true
 
@@ -1072,15 +1077,8 @@ show_installer_screen :: proc() {
 
 	g.already_in_path = is_dir_in_path(g.install_dir)
 
-	win.SendMessageW(
-		sdk_check,
-		win.BM_SETCHECK,
-		g.install_sdk ? win.BST_CHECKED : win.BST_UNCHECKED,
-		0,
-	)
-
-	license_state: win.WPARAM = g.license_accepted ? win.BST_CHECKED : win.BST_UNCHECKED
-	win.SendMessageW(license_check, win.BM_SETCHECK, license_state, 0)
+	set_checked(sdk_check, g.install_sdk)
+	set_checked(license_check, g.license_accepted)
 	can_continue := refresh_installer_screen(g.screen)
 
 	set_frame_state(
@@ -1491,15 +1489,8 @@ show_updater_screen :: proc() {
 	link_height := text_metrics.tmHeight
 	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
 
-	win.SendMessageW(
-		sdk_check,
-		win.BM_SETCHECK,
-		g.install_sdk ? win.BST_CHECKED : win.BST_UNCHECKED,
-		0,
-	)
-
-	license_state: win.WPARAM = g.license_accepted ? win.BST_CHECKED : win.BST_UNCHECKED
-	win.SendMessageW(license_check, win.BM_SETCHECK, license_state, 0)
+	set_checked(sdk_check, g.install_sdk)
+	set_checked(license_check, g.license_accepted)
 
 	UPDATER_NOTE_GAP :: 36
 	create_control(
@@ -2453,11 +2444,7 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 			}
 
 			set_step(.SDK)
-			sys_dir_buf: [win.MAX_PATH]u16
-			win.GetSystemDirectoryW(&sys_dir_buf[0], win.MAX_PATH)
-			sys_dir_w := cstring16(&sys_dir_buf[0])
-			sys_dir, _ := win.wstring_to_utf8(sys_dir_w, -1, context.temp_allocator)
-			msiexec_exe := fmt.tprintf("%s\\msiexec.exe", sys_dir)
+			msiexec_exe := fmt.tprintf("%s\\msiexec.exe", g.system_dir)
 
 			SDK_MSIS :: [?]string {
 				"Windows SDK Desktop Libs x64-x86_en-us.msi",
