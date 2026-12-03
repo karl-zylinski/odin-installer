@@ -302,8 +302,7 @@ main :: proc() {
 	}
 
 	rebuild_frame_and_fonts()
-	dpi := i32(g.dpi)
-	rect := win.RECT{0, 0, CLIENT_WIDTH * dpi / 96, g.client_height * dpi / 96}
+	rect := win.RECT{0, 0, scale(CLIENT_WIDTH), scale(g.client_height)}
 	win.AdjustWindowRectEx(&rect, style, false, win.WS_EX_CONTROLPARENT)
 
 	monitor_info := win.MONITORINFO {
@@ -385,7 +384,7 @@ wnd_proc :: proc "system" (
 		hdc := win.BeginPaint(hwnd, &ps)
 		client: win.RECT
 		win.GetClientRect(hwnd, &client)
-		header := win.RECT{0, 0, client.right, HEADER_HEIGHT * i32(g.dpi) / 96}
+		header := win.RECT{0, 0, client.right, scale(HEADER_HEIGHT)}
 		win.FillRect(hdc, &header, win.HBRUSH(win.GetStockObject(win.WHITE_BRUSH)))
 		win.EndPaint(hwnd, &ps)
 		return 0
@@ -757,17 +756,15 @@ create_control :: proc(
 	x, y, w, h: i32,
 	font: win.HFONT = nil,
 ) -> win.HWND {
-	dpi := i32(g.dpi)
-
 	hwnd := win.CreateWindowExW(
 		0,
 		class,
 		screen_temp_wstring(text),
 		win.WS_CHILD | win.WS_VISIBLE | style,
-		x * dpi / 96,
-		y * dpi / 96,
-		w * dpi / 96,
-		h * dpi / 96,
+		scale(x),
+		scale(y),
+		scale(w),
+		scale(h),
 		parent,
 		win.HMENU(uintptr(id)),
 		g.instance,
@@ -795,7 +792,7 @@ add_disabled_tooltip :: proc(screen: win.HWND, control: win.HWND, text: string) 
 			nil,
 		)
 
-		max_width := 400 * i32(g.dpi) / 96
+		max_width := scale(400)
 		win.SendMessageW(g.tooltip, win.TTM_SETMAXTIPWIDTH, 0, win.LPARAM(max_width))
 	}
 
@@ -835,7 +832,6 @@ create_new_screen :: proc(new_screen: Screen) {
 	win.DestroyWindow(g.tooltip)
 	g.tooltip = nil
 	win.DestroyWindow(g.screen)
-	dpi := i32(g.dpi)
 
 	g.screen = win.CreateWindowExW(
 		win.WS_EX_CONTROLPARENT,
@@ -843,9 +839,9 @@ create_new_screen :: proc(new_screen: Screen) {
 		nil,
 		win.WS_CHILD | win.WS_VISIBLE | win.WS_CLIPCHILDREN,
 		0,
-		BODY_Y * dpi / 96,
-		CLIENT_WIDTH * dpi / 96,
-		(g.client_height - 50 - BODY_Y) * dpi / 96,
+		scale(BODY_Y),
+		scale(CLIENT_WIDTH),
+		scale(g.client_height - 50 - BODY_Y),
 		g.hwnd,
 		nil,
 		g.instance,
@@ -853,11 +849,15 @@ create_new_screen :: proc(new_screen: Screen) {
 	)
 }
 
+scale :: proc(value: i32) -> i32 {
+	return value * i32(g.dpi) / 96
+}
+
 text_height :: proc(text: string, font: win.HFONT, width: i32) -> i32 {
 	dpi := i32(g.dpi)
 	hdc := win.GetDC(g.screen)
 	win.SelectObject(hdc, win.HGDIOBJ(font))
-	rect := win.RECT{0, 0, width * dpi / 96, 0}
+	rect := win.RECT{0, 0, scale(width), 0}
 	format := win.DrawTextFormat(0x00000400 | 0x00000010 | 0x00002000 | 0x00000800)
 	win.DrawTextW(hdc, screen_temp_wstring(text), -1, &rect, format)
 	win.ReleaseDC(g.screen, hdc)
@@ -879,11 +879,10 @@ set_frame_state :: proc(
 }
 
 paint_spinner :: proc(hdc: win.HDC, spinner_y: i32) {
-	dpi := i32(g.dpi)
-	center_x := f32((SPINNER_X + SPINNER_SIZE / 2) * dpi / 96)
-	center_y := f32((spinner_y + SPINNER_SIZE / 2) * dpi / 96)
-	radius := f32(6 * dpi / 96)
-	dot := max(2 * dpi / 96, 1)
+	center_x := f32(scale(SPINNER_X + SPINNER_SIZE / 2))
+	center_y := f32(scale(spinner_y + SPINNER_SIZE / 2))
+	radius := f32(scale(6))
+	dot := max(scale(2), 1)
 	win.SelectObject(hdc, win.GetStockObject(win.NULL_PEN))
 
 	for i in 0 ..< 8 {
@@ -1101,7 +1100,7 @@ show_installer_screen :: proc() {
 
 	check_size: win.SIZE
 	win.SendMessageW(license_check, win.BCM_GETIDEALSIZE, 0, transmute(win.LPARAM)&check_size)
-	check_height := 20 * i32(g.dpi) / 96
+	check_height := scale(20)
 	win.SetWindowPos(license_check, nil, 0, 0, check_size.cx, check_height, win.SWP_NOMOVE)
 	hdc := win.GetDC(g.screen)
 	win.SelectObject(hdc, win.HGDIOBJ(g.font))
@@ -1123,9 +1122,9 @@ show_installer_screen :: proc() {
 		0,
 	)
 
-	link_x := 50 * i32(g.dpi) / 96 + check_size.cx + space_size.cx
-	link_y := y * i32(g.dpi) / 96 + (check_height - text_metrics.tmHeight) / 2
-	link_width := 488 * i32(g.dpi) / 96 - link_x
+	link_x := scale(50) + check_size.cx + space_size.cx
+	link_y := scale(y) + (check_height - text_metrics.tmHeight) / 2
+	link_width := scale(488) - link_x
 	link_height := text_metrics.tmHeight
 	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
 
@@ -1251,13 +1250,12 @@ installer_screen_proc :: proc "system" (
 			paint_spinner(hdc, INSTALLER_SPINNER_Y)
 		}
 
-		dpi := i32(g.dpi)
 		win.SetBkMode(hdc, .TRANSPARENT)
 		win.SetTextColor(hdc, win.GetSysColor(win.COLOR_BTNTEXT))
-		note_left := 50 * dpi / 96
-		note_right := 488 * dpi / 96
-		note_top := g.sdk_note_y * dpi / 96
-		note_line_height := 16 * dpi / 96
+		note_left := scale(50)
+		note_right := scale(488)
+		note_top := scale(g.sdk_note_y)
+		note_line_height := scale(16)
 
 		if g.msvc_found {
 			note := []string {
@@ -1282,10 +1280,10 @@ installer_screen_proc :: proc "system" (
 		g.spinner_frame = (g.spinner_frame + 1) % 8
 
 		spinner_rect := win.RECT {
-			SPINNER_X * i32(g.dpi) / 96,
-			INSTALLER_SPINNER_Y * i32(g.dpi) / 96,
-			(SPINNER_X + SPINNER_SIZE) * i32(g.dpi) / 96,
-			(INSTALLER_SPINNER_Y + SPINNER_SIZE) * i32(g.dpi) / 96,
+			scale(SPINNER_X),
+			scale(INSTALLER_SPINNER_Y),
+			scale(SPINNER_X + SPINNER_SIZE),
+			scale(INSTALLER_SPINNER_Y + SPINNER_SIZE),
 		}
 
 		win.InvalidateRect(hwnd, &spinner_rect, true)
@@ -1510,7 +1508,7 @@ show_updater_screen :: proc() {
 
 	check_size: win.SIZE
 	win.SendMessageW(license_check, win.BCM_GETIDEALSIZE, 0, transmute(win.LPARAM)&check_size)
-	check_height := 20 * i32(g.dpi) / 96
+	check_height := scale(20)
 	win.SetWindowPos(license_check, nil, 0, 0, check_size.cx, check_height, win.SWP_NOMOVE)
 	hdc := win.GetDC(g.screen)
 	win.SelectObject(hdc, win.HGDIOBJ(g.font))
@@ -1532,9 +1530,9 @@ show_updater_screen :: proc() {
 		0,
 	)
 
-	link_x := 50 * i32(g.dpi) / 96 + check_size.cx + space_size.cx
-	link_y := y * i32(g.dpi) / 96 + (check_height - text_metrics.tmHeight) / 2
-	link_width := 488 * i32(g.dpi) / 96 - link_x
+	link_x := scale(50) + check_size.cx + space_size.cx
+	link_y := scale(y) + (check_height - text_metrics.tmHeight) / 2
+	link_width := scale(488) - link_x
 	link_height := text_metrics.tmHeight
 	win.SetWindowPos(license_link, nil, link_x, link_y, link_width, link_height, win.SWP_NOZORDER)
 
@@ -1640,10 +1638,10 @@ updater_screen_proc :: proc "system" (
 		g.spinner_frame = (g.spinner_frame + 1) % 8
 
 		spinner_rect := win.RECT {
-			SPINNER_X * i32(g.dpi) / 96,
-			UPDATER_SPINNER_Y * i32(g.dpi) / 96,
-			(SPINNER_X + SPINNER_SIZE) * i32(g.dpi) / 96,
-			(UPDATER_SPINNER_Y + SPINNER_SIZE) * i32(g.dpi) / 96,
+			scale(SPINNER_X),
+			scale(UPDATER_SPINNER_Y),
+			scale(SPINNER_X + SPINNER_SIZE),
+			scale(UPDATER_SPINNER_Y + SPINNER_SIZE),
 		}
 
 		win.InvalidateRect(hwnd, &spinner_rect, true)
@@ -1739,10 +1737,10 @@ installer_progress_screen_proc :: proc "system" (
 
 	case WM_APP_SET_PROGRESS_STATUS, WM_APP_SET_STEP:
 		panel_rect := win.RECT {
-			PANEL_X * i32(g.dpi) / 96,
-			PANEL_Y * i32(g.dpi) / 96,
-			(PANEL_X + PANEL_WIDTH) * i32(g.dpi) / 96,
-			(progress_status_y() + 20) * i32(g.dpi) / 96,
+			scale(PANEL_X),
+			scale(PANEL_Y),
+			scale(PANEL_X + PANEL_WIDTH),
+			scale(progress_status_y() + 20),
 		}
 
 		win.InvalidateRect(hwnd, &panel_rect, false)
@@ -1817,10 +1815,10 @@ updater_progress_screen_proc :: proc "system" (
 
 	case WM_APP_SET_PROGRESS_STATUS, WM_APP_SET_STEP:
 		panel_rect := win.RECT {
-			PANEL_X * i32(g.dpi) / 96,
-			PANEL_Y * i32(g.dpi) / 96,
-			(PANEL_X + PANEL_WIDTH) * i32(g.dpi) / 96,
-			(progress_status_y() + 20) * i32(g.dpi) / 96,
+			scale(PANEL_X),
+			scale(PANEL_Y),
+			scale(PANEL_X + PANEL_WIDTH),
+			scale(progress_status_y() + 20),
 		}
 
 		win.InvalidateRect(hwnd, &panel_rect, false)
@@ -1858,10 +1856,9 @@ progress_status_y :: proc() -> i32 {
 }
 
 paint_progress_panel :: proc(hdc: win.HDC) {
-	dpi := i32(g.dpi)
 	status_y := progress_status_y()
-	panel_width := PANEL_WIDTH * dpi / 96
-	panel_height := (status_y + 20 - PANEL_Y) * dpi / 96
+	panel_width := scale(PANEL_WIDTH)
+	panel_height := scale(status_y + 20 - PANEL_Y)
 	mem_dc := win.CreateCompatibleDC(hdc)
 	mem_bitmap := win.CreateCompatibleBitmap(hdc, panel_width, panel_height)
 	win.SelectObject(mem_dc, win.HGDIOBJ(mem_bitmap))
@@ -1870,9 +1867,8 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 	win.SetBkMode(mem_dc, .TRANSPARENT)
 
 	paint_row :: proc(dc: win.HDC, row: i32, step: Install_Step, label: string) {
-		dpi := i32(g.dpi)
-		row_height := CHECK_ROW_HEIGHT * dpi / 96
-		icon_width := 20 * dpi / 96
+		row_height := scale(CHECK_ROW_HEIGHT)
+		icon_width := scale(20)
 		y := row * row_height
 		icon_rect := win.RECT{0, y, icon_width, y + row_height}
 		icon_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00000001)
@@ -1888,7 +1884,7 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 
 		label_color: i32 = step > g.current_step ? win.COLOR_GRAYTEXT : win.COLOR_BTNTEXT
 		label_font := step == g.current_step ? g.bold_font : g.font
-		label_rect := win.RECT{icon_width + 4 * dpi / 96, y, PANEL_WIDTH * dpi / 96, y + row_height}
+		label_rect := win.RECT{icon_width + scale(4), y, scale(PANEL_WIDTH), y + row_height}
 		label_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00008000 | 0x00000800)
 		win.SelectObject(dc, win.HGDIOBJ(label_font))
 		win.SetTextColor(dc, win.GetSysColor(label_color))
@@ -1909,8 +1905,8 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 		paint_row(mem_dc, 1, .Finish, finish_label)
 	}
 
-	status_top := (status_y - PANEL_Y) * dpi / 96
-	status_bottom := (status_y - PANEL_Y + 20) * dpi / 96
+	status_top := scale(status_y - PANEL_Y)
+	status_bottom := scale(status_y - PANEL_Y + 20)
 	status_rect := win.RECT{0, status_top, panel_width, status_bottom}
 	text_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00008000 | 0x00000800)
 	win.SelectObject(mem_dc, win.HGDIOBJ(g.font))
@@ -1921,8 +1917,8 @@ paint_progress_panel :: proc(hdc: win.HDC) {
 
 	win.BitBlt(
 		hdc,
-		PANEL_X * dpi / 96,
-		PANEL_Y * dpi / 96,
+		scale(PANEL_X),
+		scale(PANEL_Y),
 		panel_width,
 		panel_height,
 		mem_dc,
@@ -2143,21 +2139,20 @@ paint_text_parts :: proc(
 
 paint_finished_items :: proc(hdc: win.HDC) {
 	paint_item :: proc(hdc: win.HDC, y: ^i32, parts: []string) {
-		dpi := i32(g.dpi)
-		icon_rect := win.RECT{32 * dpi / 96, y^, 52 * dpi / 96, y^ + 20 * dpi / 96}
+		icon_rect := win.RECT{scale(32), y^, scale(52), y^ + scale(20)}
 		icon_format := win.DrawTextFormat(0x00000020 | 0x00000004 | 0x00000001)
 		win.SelectObject(hdc, win.HGDIOBJ(g.marlett_font))
 		win.SetTextColor(hdc, win.RGB(0, 140, 0))
 		win.DrawTextW(hdc, "a", 1, &icon_rect, icon_format)
 		win.SetTextColor(hdc, win.GetSysColor(win.COLOR_BTNTEXT))
-		left := 58 * dpi / 96
-		right := 488 * dpi / 96
-		line_y := paint_text_parts(hdc, parts, left, right, y^ + 2 * dpi / 96, 18 * dpi / 96)
-		y^ = line_y + 26 * dpi / 96
+		left := scale(58)
+		right := scale(488)
+		line_y := paint_text_parts(hdc, parts, left, right, y^ + scale(2), scale(18))
+		y^ = line_y + scale(26)
 	}
 
 	win.SetBkMode(hdc, .TRANSPARENT)
-	y := 18 * i32(g.dpi) / 96
+	y := scale(18)
 	paint_item(hdc, &y, {"", g.installed_name, " installed to ", g.install_dir})
 
 	if g.install_sdk {
