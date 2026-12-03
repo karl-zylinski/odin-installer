@@ -2921,28 +2921,9 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 		if g.add_path {
 			set_status("Updating the user PATH...")
-			path_buf: [32768]u16
-			path_size := win.DWORD(size_of(path_buf))
-			current_path := ""
 			path_flags: win.DWORD = win.RRF_RT_REG_SZ | win.RRF_RT_REG_EXPAND_SZ | win.RRF_NOEXPAND
-
-			path_result := win.RegGetValueW(
-				win.HKEY_CURRENT_USER,
-				"Environment",
-				"Path",
-				path_flags,
-				nil,
-				&path_buf[0],
-				&path_size,
-			)
-
-			if path_result == 0 {
-				current_path, _ = win.wstring_to_utf8(
-					cstring16(&path_buf[0]),
-					-1,
-					context.temp_allocator,
-				)
-			}
+			user_key := win.HKEY_CURRENT_USER
+			current_path := read_registry_string(user_key, "Environment", "Path", path_flags)
 
 			if !is_dir_in_path(g.install_dir) {
 				new_path := g.install_dir
@@ -2954,7 +2935,6 @@ install_worker :: proc "system" (param: rawptr) -> win.DWORD {
 
 				env_key: win.HKEY
 				key_access: win.DWORD = win.KEY_SET_VALUE
-				user_key := win.HKEY_CURRENT_USER
 				opened := win.RegOpenKeyExW(user_key, "Environment", 0, key_access, &env_key)
 				new_path_w := win.utf8_to_utf16(new_path, context.temp_allocator)
 				set_result: i32 = -1
@@ -3225,6 +3205,31 @@ write_file :: proc(path: string, data: []u8) -> bool {
 	return bool(ok) && int(written) == len(data)
 }
 
+read_registry_string :: proc(
+	key: win.HKEY,
+	sub_key: win.LPCWSTR,
+	value_name: win.LPCWSTR,
+	flags: win.DWORD,
+) -> string {
+	value_size: win.DWORD
+	size_result := win.RegGetValueW(key, sub_key, value_name, flags, nil, nil, &value_size)
+
+	if size_result != 0 || value_size == 0 {
+		return ""
+	}
+
+	value_w := make([]u16, value_size / 2 + 1, context.temp_allocator)
+	value_result := win.RegGetValueW(key, sub_key, value_name, flags, nil, &value_w[0], &value_size)
+
+	if value_result != 0 {
+		return ""
+	}
+
+	value, _ := win.wstring_to_utf8(cstring16(&value_w[0]), -1, context.temp_allocator)
+	return value
+}
+
+
 unzip :: proc(data: []u8, dest: string, prefix: string) -> bool {
 	zip_archive, open_err := archive.open(data, allocator = context.allocator)
 
@@ -3399,35 +3404,6 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 		return found
 	}
 
-	read_registry_string :: proc(key: win.HKEY, value_name: win.LPCWSTR) -> string {
-		value_size: win.DWORD
-		value_flags: win.DWORD = win.RRF_RT_REG_SZ
-		size_result := win.RegGetValueW(key, nil, value_name, value_flags, nil, nil, &value_size)
-
-		if size_result != 0 || value_size == 0 {
-			return ""
-		}
-
-		value_w := make([]u16, value_size / 2 + 1, context.temp_allocator)
-
-		value_result := win.RegGetValueW(
-			key,
-			nil,
-			value_name,
-			value_flags,
-			nil,
-			&value_w[0],
-			&value_size,
-		)
-
-		if value_result != 0 {
-			return ""
-		}
-
-		value, _ := win.wstring_to_utf8(cstring16(&value_w[0]), -1, context.temp_allocator)
-		return value
-	}
-
 	file_exists :: proc(path: string) -> bool {
 		attributes := win.GetFileAttributesW(win.utf8_to_wstring(path, context.temp_allocator))
 		return attributes != win.INVALID_FILE_ATTRIBUTES
@@ -3451,7 +3427,7 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 		return false
 	}
 
-	windows10_root := read_registry_string(kits_key, "KitsRoot10")
+	windows10_root := read_registry_string(kits_key, nil, "KitsRoot10", win.RRF_RT_REG_SZ)
 	win.RegCloseKey(kits_key)
 
 	if windows10_root == "" {
@@ -3580,7 +3556,7 @@ system_has_visual_studio_and_windows_sdk :: proc() -> bool {
 	versions := [?]win.LPCWSTR{"14.0", "13.0", "12.0", "11.0", "10.0", "9.0"}
 
 	for version in versions {
-		base_path := read_registry_string(vs7_key, version)
+		base_path := read_registry_string(vs7_key, nil, version, win.RRF_RT_REG_SZ)
 
 		if base_path == "" {
 			continue
@@ -3714,32 +3690,7 @@ is_dir_in_path :: proc(dir: string) -> bool {
 	path_flags: win.DWORD = win.RRF_RT_REG_SZ | win.RRF_RT_REG_EXPAND_SZ
 
 	for path_value in path_values {
-		path_size: win.DWORD
-		key := path_value.key
-		sub_key := path_value.sub_key
-		win.RegGetValueW(key, sub_key, "Path", path_flags, nil, nil, &path_size)
-
-		if path_size == 0 {
-			continue
-		}
-
-		path_w := make([]u16, path_size / 2 + 1, context.temp_allocator)
-
-		path_result := win.RegGetValueW(
-			path_value.key,
-			path_value.sub_key,
-			"Path",
-			path_flags,
-			nil,
-			&path_w[0],
-			&path_size,
-		)
-
-		if path_result != 0 {
-			continue
-		}
-
-		path, _ := win.wstring_to_utf8(cstring16(&path_w[0]), -1, context.temp_allocator)
+		path := read_registry_string(path_value.key, path_value.sub_key, "Path", path_flags)
 
 		for entry in strings.split(path, ";", context.temp_allocator) {
 			entry_path := strings.trim(entry, " \"")
